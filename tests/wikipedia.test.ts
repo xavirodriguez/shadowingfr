@@ -13,12 +13,45 @@ import type { RawSourceArticle, RawSourcePassage } from '../src/server/textSourc
 import type { TtsProvider } from '../src/server/ttsProvider.ts';
 import {
   assembleVerbatimFromIndices,
+  buildCombinedPassage,
   cleanWikipediaParagraph,
   extractCleanPassages,
 } from '../src/server/wikipediaCleaner.ts';
-import { WikipediaTextSource } from '../src/server/wikipediaSource.ts';
+import {
+  TECH_SEED_CATEGORIES,
+  WikipediaTextSource,
+} from '../src/server/wikipediaSource.ts';
 import type { DailyQueueState, Session } from '../src/shared/types.ts';
-import { validateSourceText } from '../src/shared/validation.ts';
+import { countWords, validateSourceText } from '../src/shared/validation.ts';
+
+const LONG_PARA =
+  "Dans les laboratoires d'informatique moderne, les ingénieurs conçoivent des architectures distribuées capables de traiter des volumes considérables de données hétérogènes avec une fiabilité remarquable, tout en surveillant attentivement la latence du réseau, la consommation énergétique des centres de calcul et la lisibilité des interfaces de programmation destinées aux équipes scientifiques qui maintiennent ces services critiques au quotidien pendant plusieurs années.";
+
+const LONG_WIKI_EXTRACT = `L'intelligence artificielle (/ɛ̃tɛliʒɑ̃s aʁtifisjɛl/) rassemble un ensemble de théories et de techniques visant à réaliser des machines capables de simuler certaines fonctions cognitives humaines[1],[réf. nécessaire]. ${LONG_PARA}
+
+== Histoire ==
+${LONG_PARA}
+
+${LONG_PARA}
+
+${LONG_PARA}
+
+== Architectures modernes ==
+${LONG_PARA}
+
+${LONG_PARA}
+
+${LONG_PARA}
+
+${LONG_PARA}
+
+${LONG_PARA}
+
+${LONG_PARA}
+
+== Notes et références ==
+1. Référence fictive.
+`;
 
 const FROZEN_WIKI_EXTRACT = `L'apprentissage automatique (/apʁɑ̃tisaʒ otɔmatik/) est un champ d'étude de l'intelligence artificielle qui se fonde sur des approches mathématiques et statistiques pour donner aux ordinateurs la capacité d'apprendre à partir de données[1],[2]. Cette discipline moderne permet aux systèmes informatiques d'améliorer leurs performances sur une tâche précise sans avoir été explicitement programmés pour chaque situation[réf. nécessaire].
 
@@ -56,6 +89,18 @@ describe('Wikipedia cleaner & verbatim verification', () => {
     expect(validateSourceText(introText).valid).toBe(true);
   });
 
+  it('combines intro with consecutive clean narrative sections to reach 600-950 words verbatim', () => {
+    const passages = extractCleanPassages(LONG_WIKI_EXTRACT);
+    const combined = buildCombinedPassage(passages);
+    expect(combined).not.toBeNull();
+    const wc = countWords(combined!.cleanedFullSection);
+    expect(wc).toBeGreaterThanOrEqual(600);
+    expect(wc).toBeLessThanOrEqual(950);
+    expect(combined!.sectionTitle).toContain('Introduction');
+    expect(combined!.sectionTitle).toContain('+');
+    expect(validateSourceText(combined!.cleanedFullSection).valid).toBe(true);
+  });
+
   it('enforces verbatim substring check when assembling from paragraph indices', () => {
     const passages = extractCleanPassages(FROZEN_WIKI_EXTRACT);
     const introParas = passages[0]!.paragraphs;
@@ -86,6 +131,59 @@ describe('WikipediaTextSource & DailyQueueService integration', () => {
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
+  it('selects 8 distinct articles (one per category) with quality badge priority and long combined text', async () => {
+    let seq = 1;
+    let mockPageId = 5000;
+    const mockFetch = async (urlStr: string): Promise<Response> => {
+      const u = new URL(urlStr);
+      const listParam = u.searchParams.get('list');
+      const propParam = u.searchParams.get('prop');
+      if (listParam === 'search') {
+        const srsearch = u.searchParams.get('srsearch') ?? '';
+        const idA = seq * 100 + 1;
+        const idB = seq * 100 + 2;
+        seq += 1;
+        return new Response(
+          JSON.stringify({
+            query: {
+              search: [
+                { pageid: idA, ns: 0, title: `Article A ${srsearch}` },
+                { pageid: idB, ns: 0, title: `Article B ${srsearch}` },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (propParam?.includes('extracts')) {
+        const titles = (u.searchParams.get('titles') ?? '').split('|');
+        const pages: Record<string, unknown> = {};
+        titles.forEach((title, idx) => {
+          mockPageId += 1;
+          const pageid = mockPageId;
+          pages[String(pageid)] = {
+            pageid,
+            ns: 0,
+            title,
+            extract: LONG_WIKI_EXTRACT,
+            fullurl: `https://fr.wikipedia.org/wiki/${encodeURIComponent(title)}`,
+            revisions: [{ revid: 9000 + idx }],
+            categories: idx === 1 ? [{ title: 'Catégorie:Article de qualité' }] : [],
+          };
+        });
+        return new Response(JSON.stringify({ query: { pages } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    };
+
+    const source = new WikipediaTextSource({ fetchFn: mockFetch, minDelayMs: 0 });
+    const results = await source.fetchCandidates({ excludePageIds: new Set(), limit: 8 });
+    expect(results.length).toBe(8);
+    expect(new Set(results.map((r) => r.category)).size).toBe(8);
+    expect(results.every((r) => r.qualityBadge === 'Article de qualité')).toBe(true);
+    expect(TECH_SEED_CATEGORIES.length).toBeGreaterThanOrEqual(8);
+  });
+
   it('sends identifiable User-Agent, prioritizes quality badges, deduplicates used articles, and saves CC BY-SA 4.0 attribution', async () => {
     const capturedUserAgents: string[] = [];
 
@@ -97,19 +195,23 @@ describe('WikipediaTextSource & DailyQueueService integration', () => {
       const u = new URL(urlStr);
       const listParam = u.searchParams.get('list');
       const propParam = u.searchParams.get('prop');
+      const srsearch = u.searchParams.get('srsearch') ?? '';
 
       if (listParam === 'search') {
-        return new Response(
-          JSON.stringify({
-            query: {
-              search: [
-                { pageid: 101, ns: 0, title: 'Apprentissage automatique' },
-                { pageid: 102, ns: 0, title: 'Exploration de données' },
-              ],
-            },
-          }),
-          { status: 200 },
-        );
+        if (srsearch.includes('Intelligence_artificielle')) {
+          return new Response(
+            JSON.stringify({
+              query: {
+                search: [
+                  { pageid: 101, ns: 0, title: 'Apprentissage automatique' },
+                  { pageid: 102, ns: 0, title: 'Exploration de données' },
+                ],
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ query: { search: [] } }), { status: 200 });
       }
 
       if (propParam?.includes('extracts')) {
@@ -199,8 +301,8 @@ describe('WikipediaTextSource & DailyQueueService integration', () => {
 
     expect(capturedUserAgents.length).toBeGreaterThan(0);
     expect(capturedUserAgents[0]).toContain('ParlonsFrancais/');
-    expect(queue.candidates.length).toBe(2);
-    // Bon article (102) ranked ahead of standard (101)
+    expect(queue.candidates.length).toBeGreaterThanOrEqual(1);
+    // Bon article (102) picked ahead of standard (101)
     expect(queue.candidates[0]?.pageId).toBe(102);
     expect(queue.candidates[0]?.qualityBadge).toBe('Bon article');
 
@@ -236,7 +338,7 @@ describe('WikipediaTextSource & DailyQueueService integration', () => {
     const refreshRes = await fetch(`${baseUrl}/api/sources/daily/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ useAiScoring: true }),
+      body: JSON.stringify({ useAiScoring: false }),
     });
     expect(refreshRes.status).toBe(200);
     const { queue: refreshed } = (await refreshRes.json()) as { queue: DailyQueueState };

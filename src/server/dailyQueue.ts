@@ -5,6 +5,10 @@ import type { PassageScorer } from './passageScorer.ts';
 import type { FileStorage } from './storage.ts';
 import type { TextSource } from './textSource.ts';
 
+import { buildCombinedPassage, selectBestParagraphWindow } from './wikipediaCleaner.ts';
+
+export const TARGET_DAILY_CANDIDATES = 8;
+
 export function formatUtcDateKey(ts = Date.now()): string {
   return new Date(ts).toISOString().slice(0, 10);
 }
@@ -30,12 +34,17 @@ export class DailyQueueService {
     const todayKey = formatUtcDateKey();
 
     const existing = await this.storage.getDailyQueue();
-    if (
-      !forceRefresh &&
-      existing &&
+    const isFreshToday =
+      existing !== null &&
       existing.dateKey === todayKey &&
-      existing.candidates.length > 0
-    ) {
+      existing.candidates.length >= TARGET_DAILY_CANDIDATES;
+    const recentlyAttemptedPartial =
+      existing !== null &&
+      existing.dateKey === todayKey &&
+      existing.candidates.length >= 5 &&
+      Date.now() - existing.updatedAt < 5 * 60 * 1000;
+
+    if (!forceRefresh && (isFreshToday || recentlyAttemptedPartial)) {
       return existing;
     }
 
@@ -71,55 +80,53 @@ export class DailyQueueService {
     try {
       let articles = await this.source.fetchCandidates({
         excludePageIds: excludeIds,
-        limit: 5,
+        limit: TARGET_DAILY_CANDIDATES,
       });
 
       // If strict exclusion yielded nothing on refresh, fall back to excluding only usedPageIds
       if (articles.length === 0 && excludeIds.size > usedSet.size) {
         articles = await this.source.fetchCandidates({
           excludePageIds: usedSet,
-          limit: 5,
+          limit: TARGET_DAILY_CANDIDATES,
         });
       }
 
-      const candidates: DailyCandidate[] = [];
-      for (const article of articles) {
-        // Pick introduction first, or alternate with another clean section for variety
-        const targetPassage =
-          article.passages.find((p) => p.sectionTitle === 'Introduction') ??
-          article.passages[0];
-        if (!targetPassage) continue;
+      const scoreOne = async (article: (typeof articles)[number]): Promise<DailyCandidate | null> => {
+        const targetPassage = buildCombinedPassage(article.passages);
+        if (!targetPassage) return null;
 
         let passageText = '';
         let suitabilityScore = article.qualityBadge ? 85 : 70;
         let scorerUsedAi = false;
         let scorerNote = article.qualityBadge
-          ? `${article.qualityBadge} · deterministic selection`
+          ? `${article.qualityBadge} · deterministic multi-section selection`
           : 'Deterministic narrative selection';
 
         if (useAiScoring && this.scorer.isAvailable()) {
-          const scored = await this.scorer.scoreAndSelect(article, targetPassage);
+          const timeoutPromise = new Promise<null>((resolve) => {
+            setTimeout(() => resolve(null), 12_000);
+          });
+          const scored = await Promise.race([
+            this.scorer.scoreAndSelect(article, targetPassage),
+            timeoutPromise,
+          ]);
           if (scored) {
             passageText = scored.passageText;
             suitabilityScore = scored.suitabilityScore;
             scorerUsedAi = scored.scorerUsedAi;
             scorerNote = scored.scorerNote;
+          } else {
+            const window = selectBestParagraphWindow(targetPassage.paragraphs);
+            passageText = window.join('\n') || targetPassage.cleanedFullSection;
           }
         } else {
-          const scored = await this.scorer.scoreAndSelect(article, {
-            ...targetPassage,
-            paragraphs: targetPassage.paragraphs,
-          });
-          if (scored) {
-            passageText = scored.passageText;
-            suitabilityScore = scored.suitabilityScore;
-            scorerNote = scored.scorerNote;
-          }
+          const window = selectBestParagraphWindow(targetPassage.paragraphs);
+          passageText = window.join('\n') || targetPassage.cleanedFullSection;
         }
 
-        if (!passageText) continue;
+        if (!passageText) return null;
 
-        candidates.push({
+        return {
           id: crypto.randomUUID(),
           pageId: article.pageId,
           title: article.title,
@@ -134,8 +141,11 @@ export class DailyQueueService {
           scorerNote,
           scorerUsedAi,
           suitabilityScore,
-        });
-      }
+        };
+      };
+
+      const settled = await Promise.all(articles.map((article) => scoreOne(article)));
+      const candidates = settled.filter((c): c is DailyCandidate => c !== null);
 
       candidates.sort((a, b) => b.suitabilityScore - a.suitabilityScore);
 

@@ -37,6 +37,7 @@ import {
 
 interface PracticeStudioProps {
   session: Session;
+  localAudioBlob?: Blob | null;
   existingRuns: Run[];
   onStartRun: (config: RunConfig) => Promise<Run>;
   onRecordAttempt: (runId: string, attempt: Attempt) => Promise<Run>;
@@ -68,6 +69,7 @@ function findFirstPendingIndex(segments: Segment[], run: Run): number {
 
 export const PracticeStudio: React.FC<PracticeStudioProps> = ({
   session,
+  localAudioBlob,
   existingRuns,
   onStartRun,
   onRecordAttempt,
@@ -117,6 +119,21 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
   const runRef = useRef<Run | null>(activeRun);
 
   runRef.current = activeRun;
+
+  const [localAudioUrl, setLocalAudioUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!localAudioBlob) {
+      setLocalAudioUrl(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(localAudioBlob);
+    setLocalAudioUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [localAudioBlob]);
+
+  const effectiveAudioSrc = localAudioUrl ?? session.audio?.url ?? null;
 
   const {
     liveRms,
@@ -652,9 +669,9 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
 
   return (
     <section className="mx-auto max-w-[1320px] px-6 py-8">
-      {/* Hidden audio element serving the synthesized 96kbps MP3 */}
-      {session.audio && (
-        <audio ref={audioRef} src={session.audio.url} preload="auto" className="hidden" />
+      {/* Hidden audio element serving the synthesized 96kbps MP3 (Dexie Blob or server stream) */}
+      {effectiveAudioSrc && (
+        <audio ref={audioRef} src={effectiveAudioSrc} preload="auto" className="hidden" />
       )}
 
       {/* Session header metadata */}

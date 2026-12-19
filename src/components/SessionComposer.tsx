@@ -96,7 +96,7 @@ export const SessionComposer: React.FC<SessionComposerProps> = ({
     <section className="mx-auto max-w-[1120px] px-6 py-10">
       <div className="mb-8 border-b border-[#E4E4E7] pb-6">
         <p className="text-xs font-medium tracking-wide text-[#52525B]">
-          French Speaking Session · 50 to 700 words
+          French Speaking Session · {MIN_WORDS} to {MAX_WORDS.toLocaleString('en-US')} words
         </p>
         <h1 className="mt-2 font-serif text-3xl font-semibold text-[#18181B]">
           Prepare a French passage for aloud repetition
@@ -230,7 +230,7 @@ export const SessionComposer: React.FC<SessionComposerProps> = ({
               rows={11}
               value={sourceText}
               onChange={(e) => setSourceText(e.target.value)}
-              placeholder="Paste or type a French passage between 50 and 700 words..."
+              placeholder={`Paste or type a French passage between ${MIN_WORDS} and ${MAX_WORDS.toLocaleString('en-US')} words...`}
               className="mt-1.5 w-full rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] px-4 py-3 font-serif text-base leading-relaxed text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#1D4ED8] focus:outline-none"
             />
 

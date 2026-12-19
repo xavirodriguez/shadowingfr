@@ -1,5 +1,11 @@
+import { countWords } from '../shared/validation.ts';
 import type { RawSourceArticle, TextSource, FetchCandidatesOptions } from './textSource.ts';
-import { extractCleanPassages } from './wikipediaCleaner.ts';
+import {
+  buildCombinedPassage,
+  extractCleanPassages,
+  TARGET_PASSAGE_MAX_WORDS,
+  TARGET_PASSAGE_MIN_WORDS,
+} from './wikipediaCleaner.ts';
 
 export const TECH_SEED_CATEGORIES = [
   'Intelligence artificielle',
@@ -44,7 +50,7 @@ export class WikipediaTextSource implements TextSource {
 
   constructor(options?: { fetchFn?: FetchLike; minDelayMs?: number }) {
     this.fetchFn = options?.fetchFn ?? ((url, init) => fetch(url, init));
-    this.minDelayMs = options?.minDelayMs ?? 250;
+    this.minDelayMs = options?.minDelayMs ?? 150;
   }
 
   private async queryApi(params: Record<string, string | number>): Promise<Record<string, unknown>> {
@@ -69,6 +75,7 @@ export class WikipediaTextSource implements TextSource {
         'User-Agent': WIKIMEDIA_USER_AGENT,
         Accept: 'application/json',
       },
+      signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
       throw new Error(`Wikipedia API returned HTTP ${res.status}`);
@@ -78,48 +85,44 @@ export class WikipediaTextSource implements TextSource {
 
   async fetchCandidates(options: FetchCandidatesOptions): Promise<RawSourceArticle[]> {
     const rotatedCats = rotateByDay([...TECH_SEED_CATEGORIES]);
-    const collectedTitles = new Map<string, string>(); // title -> seed category
+    const chosenArticles: RawSourceArticle[] = [];
+    const seenPageIds = new Set<number>();
 
-    // Sample across 4 categories per run to keep API requests polite and diverse
-    for (const category of rotatedCats.slice(0, 4)) {
+    // Walk rotated categories and pick 1 best distinct article per category up to options.limit
+    for (const category of rotatedCats) {
+      if (chosenArticles.length >= options.limit) {
+        break;
+      }
+
       const catSlug = category.replace(/\s+/g, '_');
       const searchRes = await this.queryApi({
         action: 'query',
         list: 'search',
         srsearch: `incategory:"${catSlug}"`,
         srnamespace: 0,
-        srlimit: 12,
+        srlimit: 8,
         srsort: 'relevance',
       });
 
       const queryObj = searchRes['query'] as { search?: SearchHit[] } | undefined;
       const hits = queryObj?.search ?? [];
 
+      const titlesForCategory: string[] = [];
       for (const hit of hits) {
         if (hit.ns !== 0) continue;
-        if (options.excludePageIds.has(hit.pageid)) continue;
-        if (!collectedTitles.has(hit.title)) {
-          collectedTitles.set(hit.title, category);
+        if (options.excludePageIds.has(hit.pageid) || seenPageIds.has(hit.pageid)) continue;
+        if (!titlesForCategory.includes(hit.title)) {
+          titlesForCategory.push(hit.title);
         }
+        if (titlesForCategory.length >= 6) break;
       }
-      if (collectedTitles.size >= options.limit * 4) {
-        break;
-      }
-    }
 
-    const titleList = Array.from(collectedTitles.keys()).slice(0, 20);
-    if (titleList.length === 0) {
-      return [];
-    }
+      if (titlesForCategory.length === 0) continue;
 
-    // Batch fetch extracts, revision IDs, canonical URLs, and quality categories (up to 10 per call)
-    const rawPages: Array<{ page: WikiPageResponse; category: string }> = [];
-    for (let i = 0; i < titleList.length; i += 10) {
-      const batch = titleList.slice(i, i + 10);
       const detailRes = await this.queryApi({
         action: 'query',
         prop: 'extracts|revisions|info|categories',
-        titles: batch.join('|'),
+        titles: titlesForCategory.join('|'),
         explaintext: 1,
         exsectionformat: 'wiki',
         inprop: 'url',
@@ -128,61 +131,72 @@ export class WikipediaTextSource implements TextSource {
         clcategories: 'Catégorie:Article de qualité|Catégorie:Bon article',
       });
 
-      const queryObj = detailRes['query'] as
+      const detailQuery = detailRes['query'] as
         | { pages?: Record<string, WikiPageResponse> }
         | undefined;
-      const pages = Object.values(queryObj?.pages ?? {});
+      const pages = Object.values(detailQuery?.pages ?? {});
+
+      const categoryCandidates: Array<{ article: RawSourceArticle; rankScore: number }> = [];
       for (const page of pages) {
-        if (!page.title || !page.pageid || !page.extract) continue;
-        if (options.excludePageIds.has(page.pageid)) continue;
-        const category = collectedTitles.get(page.title) ?? 'Informatique';
-        rawPages.push({ page, category });
+        const pageId = page.pageid;
+        const title = page.title;
+        const extract = page.extract;
+        const revId = page.revisions?.[0]?.revid;
+        const fullUrl = page.fullurl;
+
+        if (!pageId || !title || !extract || !revId || !fullUrl) continue;
+        if (options.excludePageIds.has(pageId) || seenPageIds.has(pageId)) continue;
+
+        const catTitles = (page.categories ?? []).map((c) => c.title ?? '');
+        const qualityBadge: 'Article de qualité' | 'Bon article' | undefined = catTitles.some(
+          (c) => c.includes('Article de qualité'),
+        )
+          ? 'Article de qualité'
+          : catTitles.some((c) => c.includes('Bon article'))
+            ? 'Bon article'
+            : undefined;
+
+        const passages = extractCleanPassages(extract);
+        if (passages.length === 0) continue;
+
+        const combined = buildCombinedPassage(passages);
+        if (!combined) continue;
+
+        const combinedWords = countWords(combined.cleanedFullSection);
+        const badgeBonus =
+          qualityBadge === 'Article de qualité' ? 200 : qualityBadge === 'Bon article' ? 120 : 0;
+        const lengthBonus =
+          combinedWords >= TARGET_PASSAGE_MIN_WORDS && combinedWords <= TARGET_PASSAGE_MAX_WORDS
+            ? 80
+            : Math.min(60, Math.round((combinedWords / TARGET_PASSAGE_MIN_WORDS) * 60));
+
+        categoryCandidates.push({
+          article: {
+            provider: 'wikipedia',
+            pageId,
+            title,
+            category,
+            qualityBadge,
+            url: fullUrl,
+            revisionId: revId,
+            license: 'CC BY-SA 4.0',
+            passages,
+          },
+          rankScore: badgeBonus + lengthBonus,
+        });
+      }
+
+      if (categoryCandidates.length === 0) continue;
+
+      categoryCandidates.sort((a, b) => b.rankScore - a.rankScore);
+      const best = categoryCandidates[0];
+      if (best) {
+        chosenArticles.push(best.article);
+        seenPageIds.add(best.article.pageId);
       }
     }
 
-    const articles: RawSourceArticle[] = [];
-    for (const { page, category } of rawPages) {
-      const pageId = page.pageid;
-      const title = page.title;
-      const extract = page.extract;
-      const revId = page.revisions?.[0]?.revid;
-      const fullUrl = page.fullurl;
-
-      if (!pageId || !title || !extract || !revId || !fullUrl) continue;
-
-      const catTitles = (page.categories ?? []).map((c) => c.title ?? '');
-      const qualityBadge: 'Article de qualité' | 'Bon article' | undefined = catTitles.some(
-        (c) => c.includes('Article de qualité'),
-      )
-        ? 'Article de qualité'
-        : catTitles.some((c) => c.includes('Bon article'))
-          ? 'Bon article'
-          : undefined;
-
-      const passages = extractCleanPassages(extract);
-      if (passages.length === 0) continue;
-
-      articles.push({
-        provider: 'wikipedia',
-        pageId,
-        title,
-        category,
-        qualityBadge,
-        url: fullUrl,
-        revisionId: revId,
-        license: 'CC BY-SA 4.0',
-        passages,
-      });
-    }
-
-    // Prioritize quality badges first, then fall back to clean standard articles
-    articles.sort((a, b) => {
-      const rank = (badge?: string) =>
-        badge === 'Article de qualité' ? 2 : badge === 'Bon article' ? 1 : 0;
-      return rank(b.qualityBadge) - rank(a.qualityBadge);
-    });
-
-    return articles.slice(0, options.limit);
+    return chosenArticles.slice(0, options.limit);
   }
 }
 

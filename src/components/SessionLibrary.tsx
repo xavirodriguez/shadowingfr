@@ -22,6 +22,7 @@ import { DailyPicksPanel } from './DailyPicksPanel.tsx';
 
 interface SessionLibraryProps {
   sessions: Session[];
+  cachedAudioIds: Set<string>;
   loading: boolean;
   ttsAvailable: boolean;
   progressById: Record<string, GenerationProgress>;
@@ -109,6 +110,7 @@ function StatusLabel({ status }: { status: SessionStatus }) {
 
 export const SessionLibrary: React.FC<SessionLibraryProps> = ({
   sessions,
+  cachedAudioIds,
   loading,
   ttsAvailable,
   progressById,
@@ -185,7 +187,9 @@ export const SessionLibrary: React.FC<SessionLibraryProps> = ({
           {sessions.map((session) => {
             const progress = progressById[session.id];
             const isGenerating = session.status === 'generating';
-            const canPractice = session.status === 'ready' && Boolean(session.audio?.url);
+            const canPractice =
+              session.status === 'ready' &&
+              (Boolean(session.audio?.url) || cachedAudioIds.has(session.id));
             const canGenerate =
               session.status === 'draft' ||
               session.status === 'partially_ready' ||
@@ -226,6 +230,12 @@ export const SessionLibrary: React.FC<SessionLibraryProps> = ({
                         <span className="font-mono tabular-nums">
                           {formatDurationMs(session.audio.durationMs)}
                         </span>
+                      </>
+                    )}
+                    {session.status === 'ready' && cachedAudioIds.has(session.id) && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[#047857]">Saved in browser</span>
                       </>
                     )}
                     {session.source && (

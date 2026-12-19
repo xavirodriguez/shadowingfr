@@ -1,8 +1,8 @@
 import type { SessionError } from './types.ts';
 
 export const MIN_WORDS = 50;
-export const MAX_WORDS = 700;
-export const MAX_CHARS = 8000;
+export const MAX_WORDS = 1200;
+export const MAX_CHARS = 14000;
 export const MAX_TITLE_CHARS = 120;
 
 export interface LanguageDetectionResult {

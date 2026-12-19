@@ -30,13 +30,23 @@ describe('French validation & title derivation (RF-01 to RF-05)', () => {
     expect(validateSourceText(symbolsOnly).valid).toBe(false);
   });
 
-  it('accepts valid 50–700 word French passages and derives title cleanly', () => {
+  it('accepts valid 50–1,200 word French passages, rejects >1,200 words, and derives title cleanly', () => {
     for (const sample of SAMPLE_PASSAGES) {
       const res = validateSourceText(sample.sourceText);
       expect(res.valid).toBe(true);
       expect(res.wordCount).toBeGreaterThanOrEqual(50);
-      expect(res.wordCount).toBeLessThanOrEqual(700);
+      expect(res.wordCount).toBeLessThanOrEqual(1200);
     }
+
+    const base = SAMPLE_PASSAGES[0]!.sourceText;
+    const longFrench = Array.from({ length: 9 }, () => base).join('\n');
+    const longRes = validateSourceText(longFrench);
+    expect(longRes.wordCount).toBeGreaterThan(700);
+    expect(longRes.wordCount).toBeLessThanOrEqual(1200);
+    expect(longRes.valid).toBe(true);
+
+    const tooLong = Array.from({ length: 14 }, () => base).join('\n');
+    expect(validateSourceText(tooLong).valid).toBe(false);
 
     const derived = deriveSessionTitle(
       'Voici une belle histoire qui commence à Lyon un matin.',

@@ -57,6 +57,11 @@ export const DailyPicksPanel: React.FC<DailyPicksPanelProps> = ({
           >
             Today&apos;s Tech &amp; AI Reading Queue
           </h2>
+          <p className="mt-0.5 text-xs text-[#52525B]">
+            {queue && queue.candidates.length > 0
+              ? `${queue.candidates.length} distinct topics · 1 per category · targeting 600–950 words`
+              : 'Up to 8 distinct tech topics · 1 per category · targeting 600–950 words'}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-4">

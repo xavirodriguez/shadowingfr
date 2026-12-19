@@ -1,4 +1,10 @@
-import { countWords, validateSourceText } from '../shared/validation.ts';
+import {
+  countWords,
+  MAX_CHARS,
+  MAX_WORDS,
+  MIN_WORDS,
+  validateSourceText,
+} from '../shared/validation.ts';
 import type { RawSourcePassage } from './textSource.ts';
 
 const IGNORED_SECTION_RE =
@@ -87,6 +93,9 @@ export function parseWikipediaSections(
   return sections;
 }
 
+export const TARGET_PASSAGE_MIN_WORDS = 600;
+export const TARGET_PASSAGE_MAX_WORDS = 950;
+
 export function extractCleanPassages(extract: string): RawSourcePassage[] {
   const sections = parseWikipediaSections(extract);
   const passages: RawSourcePassage[] = [];
@@ -107,22 +116,97 @@ export function extractCleanPassages(extract: string): RawSourcePassage[] {
 
     if (cleanParas.length === 0) continue;
 
-    // Build contiguous windows of paragraphs that satisfy 50..700 words (prefer 90..350 words)
-    const selected = selectBestParagraphWindow(cleanParas);
-    if (selected.length === 0) continue;
+    // Validate full section or a window so even shorter sections can be combined later
+    const joinedAll = cleanParas.join('\n');
+    if (countWords(joinedAll) < 20) continue;
 
-    const joined = selected.join('\n');
-    const validation = validateSourceText(joined);
-    if (!validation.valid) continue;
-
+    // If it's the only section or long enough, keep cleaned paragraphs available for combination
     passages.push({
       sectionTitle: section.title,
       paragraphs: cleanParas,
-      cleanedFullSection: cleanParas.join('\n'),
+      cleanedFullSection: joinedAll,
     });
   }
 
+  // Only return passages if their combined verbatim text can form a valid 50..MAX_WORDS session
+  const combined = buildCombinedPassage(passages);
+  if (!combined) {
+    return [];
+  }
+
   return passages;
+}
+
+export function buildCombinedPassage(
+  passages: RawSourcePassage[],
+): RawSourcePassage | null {
+  if (passages.length === 0) return null;
+
+  // Put Introduction first if present, preserving original order for subsequent sections
+  const introIdx = passages.findIndex((p) => p.sectionTitle === 'Introduction');
+  const ordered =
+    introIdx > 0
+      ? [
+          passages[introIdx]!,
+          ...passages.filter((_, i) => i !== introIdx),
+        ]
+      : passages;
+
+  const combinedParagraphs: string[] = [];
+  const usedSections: string[] = [];
+  let words = 0;
+  let chars = 0;
+
+  for (const sec of ordered) {
+    let tookFromSection = false;
+    for (const para of sec.paragraphs) {
+      const pWords = countWords(para);
+      const nextChars = chars + (combinedParagraphs.length > 0 ? 1 : 0) + para.length;
+
+      if (words + pWords > MAX_WORDS || nextChars > MAX_CHARS) {
+        break;
+      }
+
+      if (words >= TARGET_PASSAGE_MIN_WORDS && words + pWords > TARGET_PASSAGE_MAX_WORDS) {
+        break;
+      }
+
+      combinedParagraphs.push(para);
+      words += pWords;
+      chars = nextChars;
+      tookFromSection = true;
+
+      if (words >= TARGET_PASSAGE_MAX_WORDS) {
+        break;
+      }
+    }
+
+    if (tookFromSection) {
+      usedSections.push(sec.sectionTitle);
+    }
+
+    if (words >= TARGET_PASSAGE_MIN_WORDS) {
+      break;
+    }
+  }
+
+  if (combinedParagraphs.length === 0) return null;
+  const joined = combinedParagraphs.join('\n');
+  const validation = validateSourceText(joined);
+  if (!validation.valid) return null;
+
+  let sectionLabel = usedSections[0] ?? 'Introduction';
+  if (usedSections.length === 2) {
+    sectionLabel = `${usedSections[0]} + ${usedSections[1]}`;
+  } else if (usedSections.length > 2) {
+    sectionLabel = `${usedSections[0]} + ${usedSections.length - 1} sections`;
+  }
+
+  return {
+    sectionTitle: sectionLabel,
+    paragraphs: combinedParagraphs,
+    cleanedFullSection: joined,
+  };
 }
 
 export function selectBestParagraphWindow(paragraphs: string[]): string[] {
@@ -130,41 +214,48 @@ export function selectBestParagraphWindow(paragraphs: string[]): string[] {
 
   const chosen: string[] = [];
   let words = 0;
+  let chars = 0;
 
   for (const para of paragraphs) {
     const pWords = countWords(para);
-    if (words === 0 && pWords > 650) {
-      // Single huge paragraph; check if within 700 limit
-      if (pWords <= 700) {
-        chosen.push(para);
-      }
+    const nextChars = chars + (chosen.length > 0 ? 1 : 0) + para.length;
+
+    if (words === 0 && (pWords > MAX_WORDS || nextChars > MAX_CHARS)) {
       break;
     }
 
-    if (words + pWords > 380 && words >= 80) {
+    if (words + pWords > MAX_WORDS || nextChars > MAX_CHARS) {
       break;
     }
-    if (words + pWords > 680) {
+
+    if (words >= TARGET_PASSAGE_MIN_WORDS && words + pWords > TARGET_PASSAGE_MAX_WORDS) {
       break;
     }
 
     chosen.push(para);
     words += pWords;
+    chars = nextChars;
+
+    if (words >= TARGET_PASSAGE_MAX_WORDS) {
+      break;
+    }
   }
 
-  if (words < 50 && chosen.length < paragraphs.length) {
+  if (words < MIN_WORDS && chosen.length < paragraphs.length) {
     for (let i = chosen.length; i < paragraphs.length; i += 1) {
       const next = paragraphs[i];
       if (!next) continue;
       const nextWords = countWords(next);
-      if (words + nextWords > 700) break;
+      const nextChars = chars + (chosen.length > 0 ? 1 : 0) + next.length;
+      if (words + nextWords > MAX_WORDS || nextChars > MAX_CHARS) break;
       chosen.push(next);
       words += nextWords;
-      if (words >= 50) break;
+      chars = nextChars;
+      if (words >= MIN_WORDS) break;
     }
   }
 
-  return words >= 50 && words <= 700 ? chosen : [];
+  return words >= MIN_WORDS && words <= MAX_WORDS && chars <= MAX_CHARS ? chosen : [];
 }
 
 export function assembleVerbatimFromIndices(

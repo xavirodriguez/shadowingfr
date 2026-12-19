@@ -80,9 +80,9 @@ export class GeminiPassageScorer implements PassageScorer {
         .join('\n\n');
 
       const prompt = [
-        `Article: "${article.title}" (${article.category}) — Section: "${passage.sectionTitle}"`,
-        'Evaluate these cleaned French Wikipedia paragraphs for a spoken listen-and-repeat exercise (50 to 700 words total).',
-        'Pick contiguous paragraph indices (preferring 1 to 3 paragraphs, 100 to 320 words) that are self-contained, smooth to read aloud, and free of lists or heavy notation.',
+        `Article: "${article.title}" (${article.category}) — Sections: "${passage.sectionTitle}"`,
+        'Evaluate these cleaned French Wikipedia paragraphs for a long-form spoken listen-and-repeat exercise (50 to 1,200 words total).',
+        'Pick contiguous paragraph indices targeting 600 to 950 words (typically 4 to 10 paragraphs) that are self-contained, smooth to read aloud, and free of lists or heavy notation.',
         'NEVER rewrite or invent text. Only return indices from the list below.',
         '',
         numberedParagraphs,
