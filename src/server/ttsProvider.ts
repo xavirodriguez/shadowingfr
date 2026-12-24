@@ -31,12 +31,12 @@ export interface TtsProvider {
 function buildStyleInstruction(profile: SpeechProfile): string {
   switch (profile) {
     case 'comprehension':
-      return 'Read the French text verbatim in standard metropolitan French. Do not add, omit, or paraphrase any words. Speak at a calm comprehension pace of roughly 120 to 135 words per minute with reinforced pauses at punctuation.';
+      return 'Read the French text verbatim in standard metropolitan French. Do not add, omit, or paraphrase any words. Speak at a calm comprehension pace of roughly 120 to 135 words per minute with clear pauses at sentence endings and paragraph breaks.';
     case 'challenge':
-      return 'Read the French text verbatim in standard metropolitan French. Do not add, omit, or paraphrase any words. Speak fluently and briskly at roughly 165 to 185 words per minute.';
+      return 'Read the French text verbatim in standard metropolitan French. Do not add, omit, or paraphrase any words. Speak fluently and briskly at roughly 165 to 185 words per minute with brief natural pauses at sentence endings and paragraph breaks.';
     case 'shadowing-natural':
     default:
-      return 'Read the French text verbatim in standard metropolitan French. Do not add, omit, or paraphrase any words. Speak at a natural conversational pace of roughly 145 to 165 words per minute with natural French liaisons.';
+      return 'Read the French text verbatim in standard metropolitan French. Do not add, omit, or paraphrase any words. Speak at a natural conversational pace of roughly 145 to 165 words per minute with natural French liaisons and brief pauses at sentence endings and paragraph breaks.';
   }
 }
 

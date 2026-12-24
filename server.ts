@@ -9,6 +9,7 @@ import { DailyQueueService } from './src/server/dailyQueue.ts';
 import { GenerationService } from './src/server/generationService.ts';
 import { GeminiPassageScorer } from './src/server/passageScorer.ts';
 import { FileStorage } from './src/server/storage.ts';
+import { GeminiSystemDesignGenerator } from './src/server/systemDesignGenerator.ts';
 import { GeminiTtsProvider } from './src/server/ttsProvider.ts';
 import { WikipediaTextSource } from './src/server/wikipediaSource.ts';
 
@@ -42,6 +43,7 @@ async function main(): Promise<void> {
   const wikipediaSource = new WikipediaTextSource();
   const passageScorer = new GeminiPassageScorer(config.geminiApiKey);
   const dailyQueueService = new DailyQueueService(storage, wikipediaSource, passageScorer);
+  const systemDesignGenerator = new GeminiSystemDesignGenerator(config.geminiApiKey);
 
   const app = createApiApp({
     config,
@@ -49,6 +51,7 @@ async function main(): Promise<void> {
     ttsProvider,
     generationService,
     dailyQueueService,
+    systemDesignGenerator,
   });
 
   const httpServer = http.createServer(app);
@@ -56,8 +59,25 @@ async function main(): Promise<void> {
 
   if (process.env['NODE_ENV'] === 'production') {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          const baseName = path.basename(filePath);
+          if (baseName === 'manifest.webmanifest') {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (baseName === 'sw.js') {
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api')) {
+        next();
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
@@ -97,9 +117,20 @@ async function main(): Promise<void> {
       enforce: 'post' as const,
       transform(code: string, id: string) {
         if (id.includes('vite/dist/client/client.mjs')) {
+          return code
+            .replace(
+              'transport.connect(createHMRHandler(handleMessage));',
+              '/* HMR WebSocket disabled */',
+            )
+            .replace(
+              'else throw new SendBeforeConnectError("send was called before connect");',
+              'else return;',
+            );
+        }
+        if (id.includes('pwa-entry-point-loaded')) {
           return code.replace(
-            'transport.connect(createHMRHandler(handleMessage));',
-            '/* HMR WebSocket disabled */',
+            "import.meta.hot.send('vite-pwa-plugin:dev-ready');",
+            '/* dev-ready skipped when HMR WebSocket is disabled */',
           );
         }
         return null;

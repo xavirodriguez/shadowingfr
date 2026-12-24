@@ -241,11 +241,22 @@ export class FileStorage {
       for (const seg of s.segments) {
         usedHashes.add(seg.contentHash);
       }
+      for (const hash of s.ttsBatchHashes ?? []) {
+        usedHashes.add(hash);
+      }
     }
 
+    const targetHashes = new Set<string>();
     for (const seg of target.segments) {
-      if (!usedHashes.has(seg.contentHash) && isValidHash(seg.contentHash)) {
-        const cachePath = this.resolveInside(this.cacheDir, `${seg.contentHash}.wav`);
+      targetHashes.add(seg.contentHash);
+    }
+    for (const hash of target.ttsBatchHashes ?? []) {
+      targetHashes.add(hash);
+    }
+
+    for (const hash of targetHashes) {
+      if (!usedHashes.has(hash) && isValidHash(hash)) {
+        const cachePath = this.resolveInside(this.cacheDir, `${hash}.wav`);
         await fs.rm(cachePath, { force: true });
       }
     }

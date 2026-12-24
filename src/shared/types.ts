@@ -87,13 +87,14 @@ export interface Session {
   };
   source?: SourceAttribution;
   segments: Segment[];
+  ttsBatchHashes?: string[];
   error?: SessionError;
   createdAt: number;
   updatedAt: number;
   schemaVersion: 1;
 }
 
-export type AttemptResult = 'spoken' | 'too_short' | 'silent';
+export type AttemptResult = 'spoken' | 'too_short' | 'silent' | 'mismatch';
 export type WindowClosedBy = 'silence' | 'manual' | 'timeout';
 
 export interface Attempt {
@@ -106,6 +107,9 @@ export interface Attempt {
   result: AttemptResult;
   closedBy: WindowClosedBy;
   clipped: boolean;
+  transcript?: string;
+  matchRatio?: number;
+  whisperModel?: string;
 }
 
 export interface VadThresholds {
@@ -137,6 +141,8 @@ export interface RunConfig {
   minVoicedRatio: number;
   autoAdvance: boolean;
   vad?: VadThresholds;
+  whisperEnabled?: boolean;
+  whisperThreshold?: number;
 }
 
 export const DEFAULT_RUN_CONFIG: RunConfig = {
@@ -146,6 +152,8 @@ export const DEFAULT_RUN_CONFIG: RunConfig = {
   minVoicedRatio: 0.4,
   autoAdvance: true,
   vad: DEFAULT_VAD_THRESHOLDS,
+  whisperEnabled: true,
+  whisperThreshold: 0.7,
 };
 
 export type SegmentState = 'pending' | 'passed' | 'skipped';
@@ -203,3 +211,80 @@ export interface VoicesResponse {
 export interface ApiErrorPayload {
   error: SessionError;
 }
+
+export interface SystemDesignConcept {
+  name: string;
+  problemSolved: string;
+  explanation: string;
+  keyTakeaway: string;
+}
+
+export interface SystemDesignAlternative {
+  option: string;
+  strengths: string;
+  tradeOffs: string;
+  whenNotToUse: string;
+  costImpact: string;
+}
+
+export interface SystemDesignDiagram {
+  title: string;
+  caption: string;
+  ascii: string;
+}
+
+export interface SystemDesignWalkthrough {
+  scenarioTitle: string;
+  functionalRequirements: string[];
+  nonFunctionalRequirements: string[];
+  capacityEstimation: string[];
+  architectureSteps: string[];
+  apiAndDataModel: string[];
+}
+
+export interface SystemDesignPractice {
+  exercisePrompt: string;
+  deliverableSummary: string;
+  deliverableItems: string[];
+  checklist: string[];
+}
+
+export interface SystemDesignRisk {
+  scenario: string;
+  impact: string;
+  mitigation: string;
+}
+
+export interface SystemDesignRubricItem {
+  criterion: string;
+  weightPercent: number;
+  selfCheckQuestions: string[];
+  redFlag: string;
+}
+
+export interface SystemDesignDocument {
+  id: string;
+  week: number;
+  slug: string;
+  phase: string;
+  title: string;
+  subtitle: string;
+  summary: string;
+  estimatedReadMinutes: number;
+  focusNote?: string;
+  modelId: string;
+  language: 'fr';
+  concepts: SystemDesignConcept[];
+  alternatives: SystemDesignAlternative[];
+  diagrams: SystemDesignDiagram[];
+  designWalkthrough: SystemDesignWalkthrough;
+  practiceAndDeliverable: SystemDesignPractice;
+  risksAndFailures: SystemDesignRisk[];
+  rubric: SystemDesignRubricItem[];
+  interviewProcess: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type SystemDesignProgressMap = Record<number, number>;
+

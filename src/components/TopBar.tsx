@@ -1,6 +1,7 @@
 import React from 'react';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
 
-export type AppView = 'library' | 'compose' | 'studio' | 'history';
+export type AppView = 'library' | 'compose' | 'studio' | 'history' | 'system-design';
 
 interface TopBarProps {
   activeView: AppView;
@@ -67,9 +68,21 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             Round History
           </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('system-design')}
+            className={`whitespace-nowrap shrink-0 border-b-2 py-1 transition-colors ${
+              activeView === 'system-design'
+                ? 'border-[#1D4ED8] text-[#18181B]'
+                : 'border-transparent hover:text-[#18181B]'
+            }`}
+          >
+            System Design
+          </button>
         </nav>
 
-        <div className="shrink-0">
+        <div className="flex shrink-0 items-center gap-2.5">
+          <PWAInstallButton />
           <button
             type="button"
             onClick={() => onNavigate('compose')}

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Parlons Français">
+  <rect width="512" height="512" rx="96" fill="#1D4ED8" />
+  <rect x="28" y="28" width="456" height="456" rx="76" fill="none" stroke="#FAF9F6" stroke-opacity="0.18" stroke-width="6" />
+  <text
+    x="256"
+    y="318"
+    text-anchor="middle"
+    font-family="Georgia, 'Times New Roman', serif"
+    font-size="228"
+    font-weight="600"
+    letter-spacing="-8"
+    fill="#FAF9F6"
+  >PF</text>
+</svg>

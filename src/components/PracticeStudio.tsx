@@ -8,6 +8,7 @@ import {
   ChevronUp,
   ExternalLink,
   FastForward,
+  Loader2,
   Mic,
   MicOff,
   Pause,
@@ -21,6 +22,7 @@ import {
 import { evaluateCompliance } from '../audio/AdaptiveEnergyVad.ts';
 import type { MicDiagnostic } from '../audio/micPermissionDiagnostics.ts';
 import { useMicrophoneSession } from '../audio/useMicrophoneSession.ts';
+import { useWhisperTranscriber } from '../audio/useWhisperTranscriber.ts';
 import {
   DEFAULT_RUN_CONFIG,
   DEFAULT_VAD_THRESHOLDS,
@@ -34,6 +36,10 @@ import {
   type VadThresholds,
   type WindowClosedBy,
 } from '../shared/types.ts';
+import {
+  evaluateTranscriptMatch,
+  type WordMatchEvaluation,
+} from '../shared/wordMatch.ts';
 
 interface PracticeStudioProps {
   session: Session;
@@ -107,15 +113,27 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
   const [windowLiveVoicedMs, setWindowLiveVoicedMs] = useState(0);
   const [windowClipped, setWindowClipped] = useState(false);
   const [lastAttempt, setLastAttempt] = useState<Attempt | null>(null);
+  const [lastEvaluation, setLastEvaluation] = useState<WordMatchEvaluation | null>(null);
+  const [whisperNotice, setWhisperNotice] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const rafPlaybackRef = useRef<number | null>(null);
-  const captureStopRef = useRef<(() => { voicedMs: number; hasDetectedVoice: boolean; trailingSilenceMs: number; clipped: boolean }) | null>(null);
+  const captureStopRef = useRef<
+    | (() => {
+        voicedMs: number;
+        hasDetectedVoice: boolean;
+        trailingSilenceMs: number;
+        clipped: boolean;
+        pcm16k?: Float32Array;
+      })
+    | null
+  >(null);
   const windowTimerRef = useRef<number | null>(null);
   const windowStartRef = useRef<number>(0);
   const windowClosedRef = useRef<boolean>(false);
   const autoAdvanceTimerRef = useRef<number | null>(null);
+  const attemptGenRef = useRef<number>(0);
   const runRef = useRef<Run | null>(activeRun);
 
   runRef.current = activeRun;
@@ -143,6 +161,10 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
     startCaptureWindow,
     teardownMic,
   } = useMicrophoneSession();
+
+  const whisper = useWhisperTranscriber();
+  const whisperEnabled = config.whisperEnabled ?? DEFAULT_RUN_CONFIG.whisperEnabled ?? true;
+  const whisperThreshold = config.whisperThreshold ?? DEFAULT_RUN_CONFIG.whisperThreshold ?? 0.7;
 
   const currentSegment = session.segments[currentIndex];
   const refDurationMs = currentSegment
@@ -242,6 +264,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
     ) => {
       if (windowClosedRef.current) return;
       windowClosedRef.current = true;
+      const gen = attemptGenRef.current;
 
       const summary = stopCapture();
       const voicedMs = summary?.voicedMs ?? 0;
@@ -255,6 +278,46 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
       );
 
       setPhase('evaluating');
+      setWhisperNotice(null);
+
+      let finalResult: AttemptResult = result;
+      let evaluation: WordMatchEvaluation | null = null;
+      let transcript: string | undefined;
+      let matchRatio: number | undefined;
+      let whisperModel: string | undefined;
+
+      if (result === 'spoken' && whisperEnabled) {
+        if (whisper.status === 'ready' && summary?.pcm16k && summary.pcm16k.length >= 3200) {
+          setStatusMessage('Transcribing locally with Whisper…');
+          try {
+            const recognized = await whisper.transcribe(summary.pcm16k);
+            if (attemptGenRef.current !== gen) return;
+            evaluation = evaluateTranscriptMatch(segment.text, recognized, whisperThreshold);
+            transcript = evaluation.transcript;
+            matchRatio = evaluation.matchRatio;
+            whisperModel = whisper.modelId;
+            if (!evaluation.passed) {
+              finalResult = 'mismatch';
+            }
+          } catch {
+            if (attemptGenRef.current !== gen) return;
+            setWhisperNotice(
+              'Local Whisper could not transcribe this attempt — falling back to voice activity check.',
+            );
+          }
+        } else if (whisper.status === 'error') {
+          setWhisperNotice(
+            'Local Whisper is unavailable offline — continuing with voice activity check only.',
+          );
+        } else if (whisper.status === 'loading') {
+          setWhisperNotice(
+            'Whisper model is still downloading — this attempt used voice activity check only.',
+          );
+        }
+      }
+
+      if (attemptGenRef.current !== gen) return;
+      setLastEvaluation(evaluation);
 
       const attempt: Attempt = {
         segmentId: segment.id,
@@ -263,9 +326,12 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
         windowMs,
         voicedMs,
         requiredVoicedMs: reqMs,
-        result,
+        result: finalResult,
         closedBy,
         clipped,
+        ...(transcript !== undefined ? { transcript } : {}),
+        ...(matchRatio !== undefined ? { matchRatio } : {}),
+        ...(whisperModel !== undefined ? { whisperModel } : {}),
       };
       setLastAttempt(attempt);
 
@@ -273,6 +339,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
       if (!run) return;
 
       const updatedRun = await onRecordAttempt(run.id, attempt);
+      if (attemptGenRef.current !== gen) return;
       setActiveRun(updatedRun);
 
       if (updatedRun.status === 'completed') {
@@ -281,10 +348,15 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
         return;
       }
 
-      if (result === 'spoken') {
+      if (finalResult === 'spoken') {
         setPhase('feedback');
-        setStatusMessage('Speech confirmed.');
+        setStatusMessage(
+          evaluation
+            ? `Speech confirmed (${Math.round(evaluation.matchRatio * 100)}% word match).`
+            : 'Speech confirmed.',
+        );
         if (config.autoAdvance) {
+          const advanceDelay = evaluation ? 1200 : 650;
           autoAdvanceTimerRef.current = window.setTimeout(() => {
             const nextIdx = session.segments.findIndex(
               (s, idx) => idx > currentIndex && updatedRun.segmentStates[s.id] === 'pending',
@@ -294,9 +366,41 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
             setCurrentIndex(fallbackIdx);
             setAttemptCountForSeg(0);
             setLastAttempt(null);
+            setLastEvaluation(null);
             void playSegmentAndCapture(fallbackIdx, 1, true);
-          }, 650);
+          }, advanceDelay);
         }
+        return;
+      }
+
+      // Word mismatch: keep diff visible so learner can inspect missed/substituted words
+      if (finalResult === 'mismatch' && evaluation) {
+        const pct = Math.round(evaluation.matchRatio * 100);
+        const reqPct = Math.round(evaluation.threshold * 100);
+        setPhase('feedback');
+        if (currentAttemptNum >= config.maxAttempts) {
+          setStatusMessage(
+            `Maximum ${config.maxAttempts} attempts reached (${pct}% match, need ${reqPct}%) — segment marked skipped.`,
+          );
+          if (config.autoAdvance && shouldAdvanceOnFail) {
+            autoAdvanceTimerRef.current = window.setTimeout(() => {
+              const nextIdx = session.segments.findIndex(
+                (s, idx) => idx > currentIndex && updatedRun.segmentStates[s.id] === 'pending',
+              );
+              const fallbackIdx =
+                nextIdx >= 0 ? nextIdx : findFirstPendingIndex(session.segments, updatedRun);
+              setCurrentIndex(fallbackIdx);
+              setAttemptCountForSeg(0);
+              setLastAttempt(null);
+              setLastEvaluation(null);
+              void playSegmentAndCapture(fallbackIdx, 1, true);
+            }, 2200);
+          }
+          return;
+        }
+        setStatusMessage(
+          `Blocked: ${pct}% of words matched (need ${reqPct}%). Review highlighted words and retry (${currentAttemptNum}/${config.maxAttempts}).`,
+        );
         return;
       }
 
@@ -316,6 +420,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
             setCurrentIndex(fallbackIdx);
             setAttemptCountForSeg(0);
             setLastAttempt(null);
+            setLastEvaluation(null);
             void playSegmentAndCapture(fallbackIdx, 1, true);
           }, 1100);
         }
@@ -325,7 +430,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
       // Retry same segment automatically
       setPhase('feedback');
       setStatusMessage(
-        result === 'silent'
+        finalResult === 'silent'
           ? `No voice detected (${voicedMs} ms). Replaying model…`
           : `Voice too brief (${voicedMs} ms of ${reqMs} ms needed). Replaying model…`,
       );
@@ -335,7 +440,18 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
       }, 950);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [config.autoAdvance, config.maxAttempts, config.minVoicedRatio, currentIndex, onRecordAttempt, session.segments, stopCapture],
+    [
+      config.autoAdvance,
+      config.maxAttempts,
+      config.minVoicedRatio,
+      currentIndex,
+      onRecordAttempt,
+      session.segments,
+      stopCapture,
+      whisper,
+      whisperEnabled,
+      whisperThreshold,
+    ],
   );
 
   const openResponseWindow = useCallback(
@@ -393,6 +509,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
         clearTimeout(autoAdvanceTimerRef.current);
         autoAdvanceTimerRef.current = null;
       }
+      attemptGenRef.current += 1;
       stopCapture();
       stopPlayback();
 
@@ -403,6 +520,8 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
       setCurrentIndex(segIndex);
       if (openCaptureAfter) {
         setAttemptCountForSeg(attemptNum);
+        setLastEvaluation(null);
+        setWhisperNotice(null);
       }
       setPhase('playing_model');
       setStatusMessage(
@@ -526,6 +645,10 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
 
     setMicStep('passed');
 
+    if (whisperEnabled && whisper.status === 'idle') {
+      whisper.loadModel();
+    }
+
     let runToUse = activeRun;
     if (!runToUse || runToUse.status !== 'in_progress') {
       runToUse = await onStartRun({ ...config, vad: vadThresholds });
@@ -549,7 +672,13 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
 
   const handlePlayCurrentAttempt = () => {
     if (phase === 'mic_gate' || phase === 'round_complete') return;
-    const nextAttempt = attemptCountForSeg > 0 ? attemptCountForSeg : 1;
+    const isRetryAfterMismatch =
+      lastAttempt?.result === 'mismatch' && attemptCountForSeg < config.maxAttempts;
+    const nextAttempt = isRetryAfterMismatch
+      ? attemptCountForSeg + 1
+      : attemptCountForSeg > 0
+        ? attemptCountForSeg
+        : 1;
     void playSegmentAndCapture(currentIndex, nextAttempt, true);
   };
 
@@ -559,14 +688,20 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
       setStatusMessage('Resumed. Click Start Segment when ready.');
       return;
     }
-    if (phase === 'playing_model' || phase === 'awaiting_response' || phase === 'feedback') {
+    if (
+      phase === 'playing_model' ||
+      phase === 'awaiting_response' ||
+      phase === 'evaluating' ||
+      phase === 'feedback'
+    ) {
       if (autoAdvanceTimerRef.current !== null) {
         clearTimeout(autoAdvanceTimerRef.current);
         autoAdvanceTimerRef.current = null;
       }
+      attemptGenRef.current += 1;
       stopPlayback();
       stopCapture();
-      setPausedFromPhase(phase);
+      setPausedFromPhase(phase === 'evaluating' ? 'ready_to_play' : phase);
       setPhase('paused');
       setStatusMessage('Practice paused.');
     }
@@ -578,6 +713,7 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
       clearTimeout(autoAdvanceTimerRef.current);
       autoAdvanceTimerRef.current = null;
     }
+    attemptGenRef.current += 1;
     stopPlayback();
     stopCapture();
 
@@ -585,6 +721,8 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
     setActiveRun(updated);
     setAttemptCountForSeg(0);
     setLastAttempt(null);
+    setLastEvaluation(null);
+    setWhisperNotice(null);
 
     if (updated.status === 'completed') {
       setPhase('round_complete');
@@ -608,16 +746,20 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
       clearTimeout(autoAdvanceTimerRef.current);
       autoAdvanceTimerRef.current = null;
     }
+    attemptGenRef.current += 1;
     stopPlayback();
     stopCapture();
     setCurrentIndex(idx);
     setAttemptCountForSeg(0);
     setLastAttempt(null);
+    setLastEvaluation(null);
+    setWhisperNotice(null);
     setPhase('ready_to_play');
     setStatusMessage('Selected segment ready.');
   };
 
   const handleAbandonRound = async () => {
+    attemptGenRef.current += 1;
     if (!activeRun) {
       onBackToLibrary();
       return;
@@ -630,11 +772,14 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
   };
 
   const handleStartFreshRound = async () => {
+    attemptGenRef.current += 1;
     const newRun = await onStartRun({ ...config, vad: vadThresholds });
     setActiveRun(newRun);
     setCurrentIndex(0);
     setAttemptCountForSeg(0);
     setLastAttempt(null);
+    setLastEvaluation(null);
+    setWhisperNotice(null);
     setPhase('ready_to_play');
     setStatusMessage('New round started.');
   };
@@ -916,8 +1061,21 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 py-2 text-sm font-medium text-white whitespace-nowrap hover:bg-[#1E40AF] transition-colors"
                     >
                       <Play className="h-4 w-4 shrink-0" />
-                      <span>Start Segment</span>
+                      <span>
+                        {phase === 'feedback' &&
+                        lastAttempt?.result === 'mismatch' &&
+                        attemptCountForSeg < config.maxAttempts
+                          ? 'Retry Segment'
+                          : 'Start Segment'}
+                      </span>
                     </button>
+                  )}
+
+                  {phase === 'evaluating' && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1D4ED8]">
+                      <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                      <span>Checking words…</span>
+                    </span>
                   )}
 
                   {phase === 'awaiting_response' && (
@@ -939,6 +1097,63 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
                   <p className="font-serif text-2xl leading-relaxed text-[#18181B]">
                     {currentSegment.text}
                   </p>
+
+                  {lastEvaluation &&
+                    phase !== 'awaiting_response' &&
+                    phase !== 'playing_model' && (
+                      <div className="mt-4 border-t border-[#E4E4E7] pt-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span
+                            className={`font-medium ${
+                              lastEvaluation.passed ? 'text-[#047857]' : 'text-[#BE123C]'
+                            }`}
+                          >
+                            {lastEvaluation.passed
+                              ? 'Word check passed'
+                              : 'Word check blocked — review missed words'}
+                          </span>
+                          <span className="font-mono text-[#52525B] tabular-nums">
+                            {lastEvaluation.matchedCount}/{lastEvaluation.totalCount} words ·{' '}
+                            {Math.round(lastEvaluation.matchRatio * 100)}% (need{' '}
+                            {Math.round(lastEvaluation.threshold * 100)}%)
+                          </span>
+                        </div>
+
+                        <div className="mt-2.5 flex flex-wrap items-baseline gap-x-2 gap-y-1.5 font-serif text-lg leading-relaxed">
+                          {lastEvaluation.words.map((word, wIdx) => (
+                            <span
+                              key={`${word.normalized}-${wIdx}`}
+                              title={
+                                word.status === 'matched'
+                                  ? 'Matched'
+                                  : word.status === 'substituted' && word.heard
+                                    ? `Heard: ${word.heard}`
+                                    : 'Missed word'
+                              }
+                              className={
+                                word.status === 'matched'
+                                  ? 'text-[#047857]'
+                                  : 'text-[#BE123C] underline decoration-[#BE123C] decoration-dashed underline-offset-4'
+                              }
+                            >
+                              {word.display}
+                              {word.status === 'substituted' && word.heard && (
+                                <span className="ml-0.5 font-sans text-[11px] text-[#71717A] no-underline">
+                                  ({word.heard})
+                                </span>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+
+                        <p className="mt-2 text-xs text-[#52525B]">
+                          Heard:{' '}
+                          <span className="text-[#18181B]">
+                            {lastEvaluation.transcript ? `« ${lastEvaluation.transcript} »` : '(no words recognized)'}
+                          </span>
+                        </p>
+                      </div>
+                    )}
                 </div>
               )}
 
@@ -993,12 +1208,91 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
                   </p>
                 )}
 
+                {/* Compact local Whisper engine status */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[#52525B]">
+                  {!whisperEnabled ? (
+                    <span>Whisper word check off · voice activity check only</span>
+                  ) : whisper.status === 'idle' ? (
+                    <>
+                      <span>Local Whisper not loaded yet (cached once in browser, 0 audio uploaded)</span>
+                      <button
+                        type="button"
+                        onClick={() => whisper.loadModel()}
+                        className="font-medium text-[#1D4ED8] hover:underline"
+                      >
+                        Load Whisper model
+                      </button>
+                    </>
+                  ) : whisper.status === 'loading' ? (
+                    <div className="flex w-full items-center gap-3">
+                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1D4ED8]" />
+                        <span>Downloading local Whisper…</span>
+                      </span>
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E4E4E7]">
+                        <div
+                          className="h-full bg-[#1D4ED8] transition-all duration-150"
+                          style={{ width: `${whisper.loadProgress}%` }}
+                        />
+                      </div>
+                      <span className="font-mono tabular-nums">{whisper.loadProgress}%</span>
+                    </div>
+                  ) : whisper.status === 'transcribing' ? (
+                    <span className="inline-flex items-center gap-1.5 text-[#1D4ED8]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Transcribing locally in browser…</span>
+                    </span>
+                  ) : whisper.status === 'ready' ? (
+                    <span>
+                      Whisper local ready · {whisper.backend?.toUpperCase() ?? 'WASM'} · 0 audio uploaded · need{' '}
+                      <span className="font-mono tabular-nums">{Math.round(whisperThreshold * 100)}%</span>
+                    </span>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2 text-[#B45309]">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        Whisper unavailable — falling back to VAD only.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => whisper.loadModel()}
+                        className="font-medium text-[#1D4ED8] hover:underline"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {whisperNotice && (
+                  <p className="flex items-center gap-1.5 text-xs text-[#B45309]">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{whisperNotice}</span>
+                  </p>
+                )}
+
                 {lastAttempt && phase !== 'awaiting_response' && (
                   <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
                     {lastAttempt.result === 'spoken' && (
                       <span className="inline-flex items-center gap-1 font-medium text-[#047857]">
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>Spoken</span>
+                        <span>
+                          Spoken
+                          {lastAttempt.matchRatio !== undefined
+                            ? ` (${Math.round(lastAttempt.matchRatio * 100)}%)`
+                            : ''}
+                        </span>
+                      </span>
+                    )}
+                    {lastAttempt.result === 'mismatch' && (
+                      <span className="inline-flex items-center gap-1 font-medium text-[#BE123C]">
+                        <XCircle className="h-3.5 w-3.5" />
+                        <span>
+                          Word mismatch
+                          {lastAttempt.matchRatio !== undefined
+                            ? ` (${Math.round(lastAttempt.matchRatio * 100)}%)`
+                            : ''}
+                        </span>
                       </span>
                     )}
                     {lastAttempt.result === 'too_short' && (
@@ -1341,6 +1635,72 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
                     </div>
                   </div>
 
+                  <div className="space-y-3 border-t border-[#E4E4E7] pt-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium text-[#18181B]">Local Whisper word check</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={whisperEnabled}
+                        onClick={() => {
+                          const next = !whisperEnabled;
+                          updateConfigAndSync({ whisperEnabled: next });
+                          if (next && whisper.status === 'idle') {
+                            whisper.loadModel();
+                          }
+                        }}
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                          whisperEnabled ? 'bg-[#1D4ED8]' : 'bg-[#D4D4D8]'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                            whisperEnabled ? 'translate-x-5' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between">
+                        <label htmlFor="whisper-threshold" className="font-medium text-[#18181B]">
+                          Word match threshold
+                        </label>
+                        <span className="font-mono tabular-nums text-[#52525B]">
+                          {Math.round(whisperThreshold * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        id="whisper-threshold"
+                        type="range"
+                        min={0.5}
+                        max={0.9}
+                        step={0.05}
+                        disabled={!whisperEnabled}
+                        value={whisperThreshold}
+                        onChange={(e) =>
+                          updateConfigAndSync({ whisperThreshold: Number(e.target.value) })
+                        }
+                        className="mt-1 w-full accent-[#1D4ED8] disabled:opacity-50"
+                      />
+                    </div>
+
+                    {whisperEnabled && whisper.status !== 'ready' && whisper.status !== 'transcribing' && (
+                      <button
+                        type="button"
+                        disabled={whisper.status === 'loading'}
+                        onClick={() => whisper.loadModel()}
+                        className="w-full rounded-md border border-[#E4E4E7] bg-[#FAF9F6] px-3 py-1.5 font-medium text-[#18181B] hover:bg-[#F4F4F5] disabled:opacity-60 transition-colors"
+                      >
+                        {whisper.status === 'loading'
+                          ? `Loading Whisper (${whisper.loadProgress}%)…`
+                          : whisper.status === 'error'
+                            ? 'Retry Whisper Model Download'
+                            : 'Load Whisper Model Now'}
+                      </button>
+                    )}
+                  </div>
+
                   <div className="flex items-center justify-between border-t border-[#E4E4E7] pt-3">
                     <span className="font-mono text-[#52525B] tabular-nums">
                       Room floor: {noiseFloorRms.toFixed(4)}
@@ -1353,6 +1713,8 @@ export const PracticeStudio: React.FC<PracticeStudioProps> = ({
                           minVoicedRatio: DEFAULT_RUN_CONFIG.minVoicedRatio,
                           silenceCloseMs: DEFAULT_RUN_CONFIG.silenceCloseMs,
                           maxAttempts: DEFAULT_RUN_CONFIG.maxAttempts,
+                          whisperEnabled: DEFAULT_RUN_CONFIG.whisperEnabled,
+                          whisperThreshold: DEFAULT_RUN_CONFIG.whisperThreshold,
                           vad: DEFAULT_VAD_THRESHOLDS,
                         });
                       }}

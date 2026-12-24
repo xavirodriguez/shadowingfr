@@ -8,6 +8,7 @@ import type {
   Session,
   SourceAttribution,
   SpeechProfile,
+  SystemDesignDocument,
   VoiceId,
   VoicesResponse,
 } from '../shared/types.ts';
@@ -172,4 +173,18 @@ export async function patchRun(
     },
   );
   return data.run;
+}
+
+export async function generateSystemDesignDocument(payload: {
+  week: number;
+  focusNote?: string;
+}): Promise<SystemDesignDocument> {
+  const data = await requestJson<{ document: SystemDesignDocument }>(
+    '/api/system-design/generate',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+  return data.document;
 }

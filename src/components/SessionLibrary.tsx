@@ -59,7 +59,7 @@ function formatStageLabel(progress: GenerationProgress | undefined): string {
     case 'segmenting':
       return 'Segmenting breath groups…';
     case 'generating_audio':
-      return `Synthesizing audio (${progress.completedUnits}/${progress.totalUnits} segments)…`;
+      return `Synthesizing audio (${progress.completedUnits}/${progress.totalUnits} parts)…`;
     case 'preparing_session':
       return 'Encoding 96 kbps MP3…';
     default:

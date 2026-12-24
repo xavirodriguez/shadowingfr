@@ -1,5 +1,11 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { DailyQueueState, Run, Session } from '../shared/types.ts';
+import type {
+  DailyQueueState,
+  Run,
+  Session,
+  SystemDesignDocument,
+  SystemDesignProgressMap,
+} from '../shared/types.ts';
 
 export interface StoredAudioBlob {
   sessionId: string;
@@ -20,6 +26,7 @@ export class ParlonsDatabase extends Dexie {
   runs!: EntityTable<Run, 'id'>;
   audioBlobs!: EntityTable<StoredAudioBlob, 'sessionId'>;
   meta!: EntityTable<MetaRecord, 'key'>;
+  systemDesignDocs!: EntityTable<SystemDesignDocument, 'id'>;
 
   constructor(name = 'parlons_francais_db') {
     super(name);
@@ -28,6 +35,13 @@ export class ParlonsDatabase extends Dexie {
       runs: 'id, sessionId, updatedAt, status',
       audioBlobs: 'sessionId, cachedAt',
       meta: 'key',
+    });
+    this.version(2).stores({
+      sessions: 'id, updatedAt, createdAt, status',
+      runs: 'id, sessionId, updatedAt, status',
+      audioBlobs: 'sessionId, cachedAt',
+      meta: 'key',
+      systemDesignDocs: 'id, week, updatedAt, createdAt',
     });
   }
 }
@@ -241,4 +255,65 @@ export function mergeRunsByRecency(localRuns: Run[], serverRuns: Run[]): Run[] {
     }
   }
   return Array.from(byId.values()).sort((a, b) => b.startedAt - a.startedAt);
+}
+
+export async function getAllSystemDesignDocs(): Promise<SystemDesignDocument[]> {
+  const db = getLocalDb();
+  if (!db) return [];
+  try {
+    const rows = await db.systemDesignDocs.toArray();
+    return rows.sort((a, b) => b.createdAt - a.createdAt);
+  } catch {
+    return [];
+  }
+}
+
+export async function saveSystemDesignDoc(doc: SystemDesignDocument): Promise<void> {
+  const db = getLocalDb();
+  if (!db) return;
+  try {
+    await db.systemDesignDocs.put(doc);
+  } catch {
+    // Gracefully ignore IndexedDB failures
+  }
+}
+
+export async function deleteSystemDesignDoc(id: string): Promise<void> {
+  const db = getLocalDb();
+  if (!db) return;
+  try {
+    await db.systemDesignDocs.delete(id);
+  } catch {
+    // Gracefully ignore IndexedDB failures
+  }
+}
+
+export async function getSystemDesignProgress(): Promise<SystemDesignProgressMap> {
+  const db = getLocalDb();
+  if (!db) return {};
+  try {
+    const record = await db.meta.get('systemDesignProgress');
+    if (!record || typeof record.value !== 'object' || record.value === null) {
+      return {};
+    }
+    return record.value as SystemDesignProgressMap;
+  } catch {
+    return {};
+  }
+}
+
+export async function saveSystemDesignProgress(
+  progress: SystemDesignProgressMap,
+): Promise<void> {
+  const db = getLocalDb();
+  if (!db) return;
+  try {
+    await db.meta.put({
+      key: 'systemDesignProgress',
+      value: progress,
+      updatedAt: Date.now(),
+    });
+  } catch {
+    // Gracefully ignore IndexedDB failures
+  }
 }

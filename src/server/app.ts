@@ -21,7 +21,8 @@ import type { ServerConfig } from './config.ts';
 import type { DailyQueueService } from './dailyQueue.ts';
 import { GenerationService } from './generationService.ts';
 import { computeSegmentContentHash, FileStorage, isValidId } from './storage.ts';
-import type { TtsProvider } from './ttsProvider.ts';
+import type { SystemDesignGenerator } from './systemDesignGenerator.ts';
+import { TtsProviderError, type TtsProvider } from './ttsProvider.ts';
 
 const VALID_VOICES: VoiceId[] = ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'];
 const VALID_PROFILES: SpeechProfile[] = ['comprehension', 'shadowing-natural', 'challenge'];
@@ -85,13 +86,21 @@ export interface AppDependencies {
   ttsProvider: TtsProvider;
   generationService: GenerationService;
   dailyQueueService?: DailyQueueService;
+  systemDesignGenerator?: SystemDesignGenerator;
 }
 
 export function createApiApp(deps: AppDependencies): express.Express {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
-  const { config, storage, ttsProvider, generationService, dailyQueueService } = deps;
+  const {
+    config,
+    storage,
+    ttsProvider,
+    generationService,
+    dailyQueueService,
+    systemDesignGenerator,
+  } = deps;
 
   app.get('/api/voices', (_req: Request, res: Response) => {
     const payload: VoicesResponse = {
@@ -159,6 +168,61 @@ export function createApiApp(deps: AppDependencies): express.Express {
       useAiScoring,
     });
     res.json({ queue });
+  });
+
+  app.post('/api/system-design/generate', async (req: Request, res: Response) => {
+    if (!systemDesignGenerator || !systemDesignGenerator.isAvailable()) {
+      sendError(res, 503, {
+        code: 'SD_UNAVAILABLE',
+        message: 'La génération System Design est indisponible : GEMINI_API_KEY n’est pas configurée côté serveur.',
+        retryable: false,
+      });
+      return;
+    }
+
+    if (!isRecord(req.body)) {
+      sendError(res, 400, {
+        code: 'VALIDATION_FAILED',
+        message: 'Corps de requête JSON invalide.',
+        retryable: false,
+      });
+      return;
+    }
+
+    const weekNum = Number(req.body['week']);
+    if (!Number.isInteger(weekNum) || weekNum < 1 || weekNum > 14) {
+      sendError(res, 400, {
+        code: 'VALIDATION_FAILED',
+        message: 'La semaine doit être un entier compris entre 1 et 14.',
+        retryable: false,
+      });
+      return;
+    }
+
+    const focusRaw = req.body['focusNote'];
+    const focusNote =
+      typeof focusRaw === 'string' && focusRaw.trim().length > 0
+        ? focusRaw.trim().slice(0, 300)
+        : undefined;
+
+    try {
+      const document = await systemDesignGenerator.generateDocument(weekNum, focusNote);
+      res.status(201).json({ document });
+    } catch (err) {
+      if (err instanceof TtsProviderError) {
+        sendError(res, err.statusCode, {
+          code: err.code,
+          message: err.message,
+          retryable: err.retryable,
+        });
+        return;
+      }
+      sendError(res, 502, {
+        code: 'SD_ERROR',
+        message: err instanceof Error ? err.message : 'Erreur inattendue lors de la génération.',
+        retryable: true,
+      });
+    }
   });
 
   app.get('/api/sessions', async (_req: Request, res: Response) => {
@@ -543,6 +607,16 @@ export function createApiApp(deps: AppDependencies): express.Express {
             clipAmplitude: Number(incoming['vad']['clipAmplitude'] ?? 0.98),
           }
         : DEFAULT_RUN_CONFIG.vad,
+      whisperEnabled:
+        typeof incoming['whisperEnabled'] === 'boolean'
+          ? incoming['whisperEnabled']
+          : DEFAULT_RUN_CONFIG.whisperEnabled,
+      whisperThreshold:
+        typeof incoming['whisperThreshold'] === 'number' &&
+        incoming['whisperThreshold'] >= 0.4 &&
+        incoming['whisperThreshold'] <= 0.95
+          ? Number(incoming['whisperThreshold'])
+          : DEFAULT_RUN_CONFIG.whisperThreshold,
     };
 
     const segmentStates: Record<string, SegmentState> = {};
@@ -609,7 +683,10 @@ export function createApiApp(deps: AppDependencies): express.Express {
     if (
       typeof segmentId !== 'string' ||
       !(segmentId in run.segmentStates) ||
-      (result !== 'spoken' && result !== 'too_short' && result !== 'silent') ||
+      (result !== 'spoken' &&
+        result !== 'too_short' &&
+        result !== 'silent' &&
+        result !== 'mismatch') ||
       (closedBy !== 'silence' && closedBy !== 'manual' && closedBy !== 'timeout')
     ) {
       sendError(res, 400, {
@@ -630,6 +707,18 @@ export function createApiApp(deps: AppDependencies): express.Express {
       result,
       closedBy,
       clipped: Boolean(req.body['clipped']),
+      transcript:
+        typeof req.body['transcript'] === 'string'
+          ? req.body['transcript'].slice(0, 1200)
+          : undefined,
+      matchRatio:
+        typeof req.body['matchRatio'] === 'number' && Number.isFinite(req.body['matchRatio'])
+          ? Math.max(0, Math.min(1, Number(req.body['matchRatio'])))
+          : undefined,
+      whisperModel:
+        typeof req.body['whisperModel'] === 'string'
+          ? req.body['whisperModel'].slice(0, 120)
+          : undefined,
     };
 
     const nextSegmentStates: Record<string, SegmentState> = { ...run.segmentStates };
@@ -734,6 +823,16 @@ export function createApiApp(deps: AppDependencies): express.Express {
               clipAmplitude: Number(cfg['vad']['clipAmplitude'] ?? nextConfig.vad?.clipAmplitude ?? 0.98),
             }
           : nextConfig.vad,
+        whisperEnabled:
+          typeof cfg['whisperEnabled'] === 'boolean'
+            ? cfg['whisperEnabled']
+            : nextConfig.whisperEnabled,
+        whisperThreshold:
+          typeof cfg['whisperThreshold'] === 'number' &&
+          cfg['whisperThreshold'] >= 0.4 &&
+          cfg['whisperThreshold'] <= 0.95
+            ? Number(cfg['whisperThreshold'])
+            : nextConfig.whisperThreshold,
       };
     }
 

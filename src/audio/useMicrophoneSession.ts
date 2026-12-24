@@ -25,6 +25,18 @@ export interface LiveVadSnapshot {
   peakAmplitude: number;
 }
 
+const MAX_PCM_CAPTURE_SAMPLES = 16000 * 30;
+
+function concatFloat32Chunks(chunks: Float32Array[], totalLength: number): Float32Array {
+  const merged = new Float32Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return merged;
+}
+
 export function useMicrophoneSession() {
   const [liveRms, setLiveRms] = useState(0);
   const [micReady, setMicReady] = useState(false);
@@ -210,7 +222,7 @@ export function useMicrophoneSession() {
       thresholds: VadThresholds,
       onUpdate: (snapshot: LiveVadSnapshot) => void,
     ): {
-      stop: () => LiveVadSnapshot;
+      stop: () => LiveVadSnapshot & { pcm16k: Float32Array };
     } => {
       const vad = new AdaptiveEnergyVad({
         sampleRate: 16000,
@@ -218,9 +230,21 @@ export function useMicrophoneSession() {
         thresholds,
       });
       let lastRms = 0;
+      const pcmChunks: Float32Array[] = [];
+      let totalSamples = 0;
 
       sampleListenerRef.current = (samples16k) => {
         const frames = vad.pushSamples(samples16k);
+        if (totalSamples < MAX_PCM_CAPTURE_SAMPLES) {
+          const remaining = MAX_PCM_CAPTURE_SAMPLES - totalSamples;
+          if (samples16k.length <= remaining) {
+            pcmChunks.push(new Float32Array(samples16k));
+            totalSamples += samples16k.length;
+          } else {
+            pcmChunks.push(new Float32Array(samples16k.subarray(0, remaining)));
+            totalSamples += remaining;
+          }
+        }
         const latest = frames[frames.length - 1];
         if (latest) {
           lastRms = latest.rms;
@@ -237,9 +261,14 @@ export function useMicrophoneSession() {
           sampleListenerRef.current = null;
           setLiveRms(0);
           const summary = vad.getSummary();
+          const pcm16k =
+            totalSamples > 0 ? concatFloat32Chunks(pcmChunks, totalSamples) : new Float32Array(0);
+          pcmChunks.length = 0;
+          totalSamples = 0;
           return {
             rms: lastRms,
             ...summary,
+            pcm16k,
           };
         },
       };

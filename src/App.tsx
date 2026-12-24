@@ -9,15 +9,18 @@ import {
   fetchRunsForSession,
   fetchSessions,
   fetchVoices,
+  generateSystemDesignDocument,
   patchRun,
   recordAttempt,
   refreshDailyQueue,
   startSessionGeneration,
 } from './api/client.ts';
+import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { PracticeStudio } from './components/PracticeStudio.tsx';
 import { RoundHistory } from './components/RoundHistory.tsx';
 import { SessionComposer, type ComposerPrefill } from './components/SessionComposer.tsx';
 import { SessionLibrary } from './components/SessionLibrary.tsx';
+import { SystemDesignStudio } from './components/SystemDesignStudio.tsx';
 import { TopBar, type AppView } from './components/TopBar.tsx';
 import type {
   Attempt,
@@ -30,17 +33,22 @@ import type {
   Session,
   SourceAttribution,
   SpeechProfile,
+  SystemDesignDocument,
+  SystemDesignProgressMap,
   VoiceId,
   VoicesResponse,
 } from './shared/types.ts';
 import {
   cacheAudioFromUrl,
   deleteLocalSessionCascade,
+  deleteSystemDesignDoc,
   getAllLocalSessions,
+  getAllSystemDesignDocs,
   getLocalAudioBlob,
   getLocalCachedAudioIds,
   getLocalDailyQueue,
   getLocalRunsForSession,
+  getSystemDesignProgress,
   mergeRunsByRecency,
   mergeSessionsByRecency,
   saveLocalDailyQueue,
@@ -48,6 +56,8 @@ import {
   saveLocalRuns,
   saveLocalSession,
   saveLocalSessions,
+  saveSystemDesignDoc,
+  saveSystemDesignProgress,
 } from './storage/localDb.ts';
 
 function computeLocalRunStatus(
@@ -78,6 +88,9 @@ export default function App() {
   const [progressById, setProgressById] = useState<Record<string, GenerationProgress>>({});
   const [submitting, setSubmitting] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
+  const [systemDesignDocs, setSystemDesignDocs] = useState<SystemDesignDocument[]>([]);
+  const [systemDesignProgress, setSystemDesignProgress] = useState<SystemDesignProgressMap>({});
+  const [loadingSystemDesign, setLoadingSystemDesign] = useState(true);
 
   const pollTimersRef = useRef<Map<string, number>>(new Map());
   const activeRunsRef = useRef<Run[]>([]);
@@ -155,11 +168,14 @@ export default function App() {
 
     const loadInitial = async () => {
       // 1. Hydrate immediately from Dexie.js IndexedDB
-      const [localSessions, localCachedIds, localQueue] = await Promise.all([
-        getAllLocalSessions(),
-        getLocalCachedAudioIds(),
-        getLocalDailyQueue(),
-      ]);
+      const [localSessions, localCachedIds, localQueue, localSdDocs, localSdProgress] =
+        await Promise.all([
+          getAllLocalSessions(),
+          getLocalCachedAudioIds(),
+          getLocalDailyQueue(),
+          getAllSystemDesignDocs(),
+          getSystemDesignProgress(),
+        ]);
       if (mounted) {
         if (localSessions.length > 0) {
           setSessions(localSessions);
@@ -172,6 +188,9 @@ export default function App() {
         if (localSessions.length > 0) {
           setLoadingSessions(false);
         }
+        setSystemDesignDocs(localSdDocs);
+        setSystemDesignProgress(localSdProgress);
+        setLoadingSystemDesign(false);
       }
 
       // 2. Sync with server API and merge recency without losing local-only Dexie sessions
@@ -545,6 +564,32 @@ export default function App() {
     }
   };
 
+  const handleGenerateSystemDesign = async (
+    week: number,
+    focusNote?: string,
+  ): Promise<SystemDesignDocument> => {
+    const doc = await generateSystemDesignDocument({ week, focusNote });
+    await saveSystemDesignDoc(doc);
+    setSystemDesignDocs((prev) => [doc, ...prev]);
+    return doc;
+  };
+
+  const handleDeleteSystemDesignDoc = async (docId: string): Promise<void> => {
+    await deleteSystemDesignDoc(docId);
+    setSystemDesignDocs((prev) => prev.filter((d) => d.id !== docId));
+  };
+
+  const handleToggleSystemDesignComplete = async (week: number): Promise<void> => {
+    const next: SystemDesignProgressMap = { ...systemDesignProgress };
+    if (next[week]) {
+      delete next[week];
+    } else {
+      next[week] = Date.now();
+    }
+    setSystemDesignProgress(next);
+    await saveSystemDesignProgress(next);
+  };
+
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-[#18181B]">
       <TopBar
@@ -626,7 +671,20 @@ export default function App() {
             onStartNewRound={() => setView('studio')}
           />
         )}
+
+        {view === 'system-design' && (
+          <SystemDesignStudio
+            docs={systemDesignDocs}
+            progressMap={systemDesignProgress}
+            loadingLocal={loadingSystemDesign}
+            aiAvailable={voicesInfo?.ttsAvailable ?? false}
+            onGenerate={handleGenerateSystemDesign}
+            onDeleteDoc={handleDeleteSystemDesignDoc}
+            onToggleComplete={handleToggleSystemDesignComplete}
+          />
+        )}
       </main>
+      <OfflineIndicator />
     </div>
   );
 }

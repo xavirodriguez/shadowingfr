@@ -122,9 +122,20 @@ describe('Server REST API, TTS caching, MP3 assembly, and range streaming (Crite
     expect(ready.status).toBe('ready');
     expect(ready.audio?.mimeType).toBe('audio/mpeg');
     expect(ready.audio?.bitrateKbps).toBe(96);
-    expect(provider.calls).toBe(ready.segments.length);
+    expect(ready.ttsBatchHashes).toBeDefined();
+    expect(ready.ttsBatchHashes!.length).toBeGreaterThanOrEqual(1);
+    expect(ready.ttsBatchHashes!.length).toBeLessThanOrEqual(10);
+    expect(provider.calls).toBe(ready.ttsBatchHashes!.length);
+    expect(provider.calls).toBeLessThan(ready.segments.length);
 
-    // Criterion 5: last segment endMs + trailing silence == durationMs (no trailing silence after last segment)
+    // Criterion 5: monotonic sentence timings & last segment endMs == durationMs
+    for (let i = 0; i < ready.segments.length; i += 1) {
+      const seg = ready.segments[i]!;
+      expect(seg.endMs).toBeGreaterThan(seg.startMs);
+      if (i > 0) {
+        expect(seg.startMs).toBeGreaterThanOrEqual(ready.segments[i - 1]!.endMs);
+      }
+    }
     const lastSeg = ready.segments[ready.segments.length - 1]!;
     expect(lastSeg.endMs).toBe(ready.audio?.durationMs);
 
@@ -160,7 +171,7 @@ describe('Server REST API, TTS caching, MP3 assembly, and range streaming (Crite
     expect(traversalRes.status).toBe(400);
   });
 
-  it('handles partial failure (partially_ready), preserves sourceText, returns 429 retryable, and resumes missing segments', async () => {
+  it('handles partial failure (partially_ready), preserves sourceText, returns 429 retryable, and resumes missing batches', async () => {
     const provider = new MockTtsProvider();
     provider.failAtCall = 3;
     const ctx = await startTestServer(provider, tmpDir);
@@ -179,7 +190,7 @@ describe('Server REST API, TTS caching, MP3 assembly, and range streaming (Crite
     const { session: created } = (await createRes.json()) as { session: Session };
     expect(created.segments.length).toBeGreaterThanOrEqual(4);
 
-    // Criterion 7 & 8: Fails at segment 3 -> partially_ready with 2 cached segments and TTS_RATE_LIMITED
+    // Criterion 7 & 8: Fails at batch 3 -> partially_ready with 2 cached batches and TTS_RATE_LIMITED
     const failRes = await fetch(`${ctx.baseUrl}/api/sessions/${created.id}/generate?wait=1`, {
       method: 'POST',
     });
@@ -190,7 +201,7 @@ describe('Server REST API, TTS caching, MP3 assembly, and range streaming (Crite
     expect(failBody.error.code).toBe('TTS_RATE_LIMITED');
     expect(failBody.error.retryable).toBe(true);
 
-    // Clear failure and retry: only remaining segments should be synthesized
+    // Clear failure and retry: only remaining batches should be synthesized
     provider.failAtCall = null;
     provider.calls = 0;
     const retryRes = await fetch(`${ctx.baseUrl}/api/sessions/${created.id}/generate?wait=1`, {
@@ -199,8 +210,9 @@ describe('Server REST API, TTS caching, MP3 assembly, and range streaming (Crite
     expect(retryRes.status).toBe(200);
     const { session: retried } = (await retryRes.json()) as { session: Session };
     expect(retried.status).toBe('ready');
-    // 2 were already cached, so only (total - 2) calls made
-    expect(provider.calls).toBe(retried.segments.length - 2);
+    expect(retried.ttsBatchHashes!.length).toBeLessThanOrEqual(10);
+    // 2 batches were already cached, so only (totalBatches - 2) calls made
+    expect(provider.calls).toBe(retried.ttsBatchHashes!.length - 2);
   });
 
   it('tracks run attempts, skips after 3 failures, and preserves pending segment order', async () => {

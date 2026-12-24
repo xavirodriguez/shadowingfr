@@ -155,8 +155,18 @@ export const RoundHistory: React.FC<RoundHistoryProps> = ({
                             const seg = segmentById.get(att.segmentId);
                             return (
                               <tr key={`${att.segmentId}-${att.attemptNumber}-${idx}`}>
-                                <td className="max-w-[260px] truncate px-4 py-2.5 font-sans text-[#18181B]">
-                                  {seg ? `${seg.order + 1}. ${seg.text}` : att.segmentId}
+                                <td className="max-w-[260px] px-4 py-2.5 font-sans text-[#18181B]">
+                                  <div className="truncate">
+                                    {seg ? `${seg.order + 1}. ${seg.text}` : att.segmentId}
+                                  </div>
+                                  {att.transcript !== undefined && (
+                                    <div
+                                      className="mt-0.5 truncate text-[11px] text-[#52525B]"
+                                      title={att.transcript}
+                                    >
+                                      Heard: {att.transcript || '(empty)'}
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="px-4 py-2.5 text-[#52525B]">{att.attemptNumber}</td>
                                 <td className="px-4 py-2.5 text-[#18181B]">{att.voicedMs} ms</td>
@@ -176,6 +186,9 @@ export const RoundHistory: React.FC<RoundHistoryProps> = ({
                                     }
                                   >
                                     {att.result}
+                                    {att.matchRatio !== undefined
+                                      ? ` (${Math.round(att.matchRatio * 100)}%)`
+                                      : ''}
                                     {att.clipped ? ' (clipped)' : ''}
                                   </span>
                                 </td>

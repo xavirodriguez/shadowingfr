@@ -2,12 +2,16 @@ import crypto from 'node:crypto';
 import type {
   GenerationProgress,
   GenerationStage,
-  Segment,
   Session,
   SessionError,
 } from '../shared/types.ts';
-import { assembleSegmentsToMp3 } from './audio.ts';
+import { assembleBatchesToMp3 } from './audio.ts';
 import type { FileStorage } from './storage.ts';
+import {
+  DEFAULT_MAX_TTS_BATCHES,
+  planTtsBatches,
+  type TtsBatch,
+} from './ttsBatching.ts';
 import {
   sleepWithAbort,
   synthesizeSegmentWithRetry,
@@ -25,6 +29,7 @@ export interface GenerationOptions {
   concurrency: number;
   unitDelayMs: number;
   maxRetries?: number;
+  maxBatches?: number;
 }
 
 export class GenerationService {
@@ -54,12 +59,16 @@ export class GenerationService {
         : session.status === 'failed' || session.status === 'partially_ready'
           ? 'error'
           : 'idle';
+    const fallbackTotal =
+      session.ttsBatchHashes && session.ttsBatchHashes.length > 0
+        ? session.ttsBatchHashes.length
+        : Math.min(this.options.maxBatches ?? DEFAULT_MAX_TTS_BATCHES, session.segments.length);
     return {
       sessionId: session.id,
       status: session.status,
       stage,
-      completedUnits: session.status === 'ready' ? session.segments.length : 0,
-      totalUnits: session.segments.length,
+      completedUnits: session.status === 'ready' ? fallbackTotal : 0,
+      totalUnits: fallbackTotal,
       cachedUnits: 0,
       error: session.error,
     };
@@ -136,13 +145,17 @@ export class GenerationService {
       return updated;
     }
 
-    const total = session.segments.length;
-    progress.totalUnits = total;
     progress.stage = 'preparing_text';
+    const maxBatches = this.options.maxBatches ?? DEFAULT_MAX_TTS_BATCHES;
+    const batches = planTtsBatches(session.segments, session.voice, maxBatches);
+    const ttsBatchHashes = batches.map((b) => b.contentHash);
+
+    progress.totalUnits = batches.length;
 
     const generatingSession: Session = {
       ...session,
       status: 'generating',
+      ttsBatchHashes,
       error: undefined,
       updatedAt: Date.now(),
     };
@@ -150,18 +163,18 @@ export class GenerationService {
 
     progress.stage = 'segmenting';
 
-    // Determine which segments are already cached by contentHash
-    const wavMap = new Map<string, Buffer>();
-    const missingSegments: Segment[] = [];
+    // Determine which paragraph batches are already cached by contentHash
+    const batchWavMap = new Map<number, Buffer>();
+    const missingBatches: TtsBatch[] = [];
 
-    for (const seg of generatingSession.segments) {
-      const cached = await this.storage.getCachedSegment(seg.contentHash);
+    for (const batch of batches) {
+      const cached = await this.storage.getCachedSegment(batch.contentHash);
       if (cached) {
-        wavMap.set(seg.id, cached);
+        batchWavMap.set(batch.index, cached);
         progress.cachedUnits += 1;
         progress.completedUnits += 1;
       } else {
-        missingSegments.push(seg);
+        missingBatches.push(batch);
       }
     }
 
@@ -177,19 +190,19 @@ export class GenerationService {
       synthesizedCount: 0,
     };
 
-    // Worker pool over missing segments respecting concurrency & unit delay
+    // Worker pool over missing batches respecting concurrency & unit delay
     let cursor = 0;
     const workerCount = Math.min(
       Math.max(1, this.options.concurrency),
-      Math.max(1, missingSegments.length),
+      Math.max(1, missingBatches.length),
     );
 
     const runWorker = async (): Promise<void> => {
       while (!controller.signal.aborted && workerState.fatalError === null) {
         const idx = cursor;
         cursor += 1;
-        const seg = missingSegments[idx];
-        if (!seg) break;
+        const batch = missingBatches[idx];
+        if (!batch) break;
 
         if (workerState.synthesizedCount > 0 && this.options.unitDelayMs > 0) {
           try {
@@ -212,7 +225,7 @@ export class GenerationService {
           const wavBuffer = await synthesizeSegmentWithRetry(
             this.provider,
             {
-              text: seg.normalizedText,
+              text: batch.normalizedText,
               voiceId: generatingSession.voice.voiceId,
               profile: generatingSession.voice.profile,
               modelId: generatingSession.voice.modelId,
@@ -221,8 +234,8 @@ export class GenerationService {
             this.options.maxRetries ?? 5,
           );
 
-          await this.storage.putCachedSegment(seg.contentHash, wavBuffer);
-          wavMap.set(seg.id, wavBuffer);
+          await this.storage.putCachedSegment(batch.contentHash, wavBuffer);
+          batchWavMap.set(batch.index, wavBuffer);
           progress.completedUnits += 1;
         } catch (err) {
           if (err instanceof TtsProviderError && err.code === 'CANCELLED') {
@@ -243,7 +256,7 @@ export class GenerationService {
       }
     };
 
-    if (missingSegments.length > 0) {
+    if (missingBatches.length > 0) {
       await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
     }
 
@@ -254,7 +267,7 @@ export class GenerationService {
           message: workerState.fatalError.message,
           retryable: workerState.fatalError.retryable,
         };
-        const hasAnyCached = wavMap.size > 0;
+        const hasAnyCached = batchWavMap.size > 0;
         const nextStatus = hasAnyCached ? 'partially_ready' : 'failed';
         const saved: Session = {
           ...generatingSession,
@@ -269,13 +282,13 @@ export class GenerationService {
         return saved;
       }
 
-      const nextStatus = wavMap.size > 0 ? 'partially_ready' : 'draft';
+      const nextStatus = batchWavMap.size > 0 ? 'partially_ready' : 'draft';
       const saved: Session = {
         ...generatingSession,
         status: nextStatus,
         error: {
           code: 'CANCELLED',
-          message: 'Audio generation was cancelled. Cached segments were kept.',
+          message: 'Audio generation was cancelled. Cached audio parts were kept.',
           retryable: true,
         },
         updatedAt: Date.now(),
@@ -286,17 +299,24 @@ export class GenerationService {
       return saved;
     }
 
-    // All segments present: assemble PCM + encode 96 kbps MP3
+    // All batches present: align sentences inside each batch PCM + encode 96 kbps MP3
     progress.stage = 'preparing_session';
-    const orderedWavs = generatingSession.segments.map((seg) => {
-      const buf = wavMap.get(seg.id);
+    const orderedBatches = batches.map((batch) => {
+      const buf = batchWavMap.get(batch.index);
       if (!buf) {
-        throw new Error(`Missing WAV buffer for segment ${seg.id}`);
+        throw new Error(`Missing WAV buffer for TTS batch ${batch.index}`);
       }
-      return { segmentId: seg.id, wavBuffer: buf };
+      return {
+        wavBuffer: buf,
+        segments: batch.segments.map((seg) => ({
+          id: seg.id,
+          normalizedText: seg.normalizedText,
+          paragraphIndex: seg.paragraphIndex,
+        })),
+      };
     });
 
-    const assembled = assembleSegmentsToMp3(orderedWavs, 150, 96);
+    const assembled = assembleBatchesToMp3(orderedBatches, 180, 96);
     const timingById = new Map(assembled.timings.map((t) => [t.segmentId, t]));
 
     const updatedSegments = generatingSession.segments.map((seg) => {
