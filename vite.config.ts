@@ -20,8 +20,8 @@ export default defineConfig(() => {
           description:
             'Studio gratuit, privé et 100 % hors ligne pour pratiquer le shadowing en français à partir de vos propres fichiers MP3.',
           lang: 'fr',
-          theme_color: '#1D4ED8',
-          background_color: '#FAF9F6',
+          theme_color: '#1B4FD6',
+          background_color: '#F7F9FC',
           display: 'standalone',
           orientation: 'any',
           categories: ['education', 'productivity'],

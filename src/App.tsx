@@ -183,12 +183,21 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-[#18181B]">
+    <div className="min-h-dvh bg-surface text-on-surface">
+      <a
+        href="#main-content"
+        className="fixed top-3 left-3 z-50 -translate-y-24 rounded-md bg-primary px-4 py-2 text-label-lg text-on-primary shadow-e2 transition-transform focus:translate-y-0"
+      >
+        Aller au contenu
+      </a>
       <TopBar activeView={view} onNavigate={handleNavigate} />
 
-      <main className="pb-16">
+      <main id="main-content" className="pb-16">
         {loadingLibrary ? (
-          <div className="mx-auto max-w-[1160px] px-6 py-20 text-center text-sm text-[#52525B]">
+          <div
+            role="status"
+            className="mx-auto max-w-[1160px] px-6 py-20 text-center text-body-md text-on-surface-variant"
+          >
             Chargement de votre bibliothèque locale…
           </div>
         ) : view === 'library' ? (

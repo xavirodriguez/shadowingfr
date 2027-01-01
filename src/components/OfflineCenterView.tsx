@@ -15,6 +15,8 @@ import type { WhisperBackend } from '../audio/whisperProtocol.ts';
 import { useOnlineStatus } from '../pwa/useOnlineStatus.ts';
 import { formatBytes } from '../shared/segmentIntegrity.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
+import { Button } from './ui/Button.tsx';
+import { LinearProgress } from './ui/LinearProgress.tsx';
 
 interface OfflineCenterViewProps {
   whisperStatus: WhisperStatus;
@@ -85,161 +87,164 @@ export const OfflineCenterView: React.FC<OfflineCenterViewProps> = ({
   const fullyOfflineReady = swReady && (whisperCached === true || whisperStatus === 'ready');
 
   return (
-    <section className="mx-auto max-w-[980px] px-6 py-10">
-      <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#E4E4E7] pb-6">
+    <section className="mx-auto max-w-[980px] px-4 py-8 sm:px-6 sm:py-10">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-outline-variant pb-6 sm:mb-8">
         <div>
-          <p className="text-xs font-medium text-[#52525B]">Préparation &amp; confidentialité</p>
-          <h1 className="mt-1 font-serif text-3xl font-semibold text-[#18181B]">
+          <p className="text-label-md text-primary">Préparation &amp; confidentialité</p>
+          <h1 className="mt-1.5 font-brand text-headline-lg text-on-surface">
             Fonctionnement hors ligne
           </h1>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#52525B]">
+          <p className="mt-2 max-w-2xl text-body-md text-on-surface-variant">
             Une fois l’application et le modèle Whisper Base mis en cache sur cet appareil, vous
             pouvez importer, transcrire, éditer et pratiquer sans connexion Internet.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <PWAInstallButton />
-          <button
-            type="button"
+          <Button
+            variant="outlined"
             disabled={checking}
+            aria-busy={checking}
             onClick={() => void inspectStorageAndSw()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] px-4 py-2 text-xs font-medium text-[#18181B] whitespace-nowrap hover:bg-[#F4F4F5] disabled:opacity-60 transition-colors cursor-pointer"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} />
+            <RefreshCw className={checking ? 'animate-spin' : undefined} />
             <span>Vérifier</span>
-          </button>
+          </Button>
         </div>
       </div>
 
       {/* Résumé global */}
-      <div className="mb-6 rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-sm font-semibold">
-              {fullyOfflineReady ? (
-                <>
-                  <CheckCircle2 className="h-4 w-4 text-[#047857]" />
-                  <span className="text-[#047857]">Prête pour l’utilisation hors ligne</span>
-                </>
-              ) : (
-                <>
-                  <AlertTriangle className="h-4 w-4 text-[#B45309]" />
-                  <span className="text-[#B45309]">Préparation hors ligne incomplète</span>
-                </>
-              )}
-            </div>
-            <p className="text-xs text-[#52525B]">
-              {isOnline ? (
-                <span className="inline-flex items-center gap-1.5">
-                  <Wifi className="h-3.5 w-3.5 text-[#18181B]" />
-                  <span>Connexion active (utilisée uniquement pour le téléchargement initial de Whisper)</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5">
-                  <WifiOff className="h-3.5 w-3.5 text-[#B45309]" />
-                  <span>Actuellement hors ligne — exécution locale uniquement</span>
-                </span>
-              )}
-            </p>
+      <div
+        className={`mb-5 flex flex-wrap items-center justify-between gap-4 rounded-xl p-5 sm:mb-6 sm:p-6 ${
+          fullyOfflineReady
+            ? 'bg-success-container text-on-success-container'
+            : 'bg-warning-container text-on-warning-container'
+        }`}
+      >
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 text-title-md">
+            {fullyOfflineReady ? (
+              <>
+                <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span>Prête pour l’utilisation hors ligne</span>
+              </>
+            ) : (
+              <>
+                <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span>Préparation hors ligne incomplète</span>
+              </>
+            )}
           </div>
-          <div className="font-mono text-xs text-[#52525B] tabular-nums">
-            {lessonCount} {lessonCount > 1 ? 'leçons locales' : 'leçon locale'}
-          </div>
+          <p className="text-body-sm">
+            {isOnline ? (
+              <span className="inline-flex items-center gap-1.5">
+                <Wifi className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  Connexion active (utilisée uniquement pour le téléchargement initial de Whisper)
+                </span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5">
+                <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Actuellement hors ligne — exécution locale uniquement</span>
+              </span>
+            )}
+          </p>
+        </div>
+        <div className="font-mono text-label-lg tabular-nums">
+          {lessonCount} {lessonCount > 1 ? 'leçons locales' : 'leçon locale'}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
         {/* Modèle Whisper Base */}
-        <div className="rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] p-6 flex flex-col justify-between gap-4">
+        <div className="flex flex-col justify-between gap-5 rounded-xl border border-outline-variant bg-surface-container-lowest p-5 sm:p-6">
           <div>
-            <p className="text-xs font-medium text-[#52525B]">Reconnaissance vocale locale</p>
-            <h2 className="mt-1 font-serif text-xl font-semibold text-[#18181B]">
+            <p className="text-label-md text-on-surface-variant">Reconnaissance vocale locale</p>
+            <h2 className="mt-1 font-brand text-headline-sm text-on-surface">
               Whisper Base (~145 Mo)
             </h2>
-            <p className="mt-2 text-xs leading-relaxed text-[#52525B]">
+            <p className="mt-2 text-body-sm text-on-surface-variant">
               Transcrit vos MP3 et votre voix directement dans le navigateur (WebGPU ou WASM). Aucun
               fichier audio n’est envoyé vers un serveur.
             </p>
 
-            <div className="mt-4 text-xs font-medium">
+            <div className="mt-4 text-body-sm">
               {whisperStatus === 'loading' ? (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-[#1D4ED8]">
+                  <div className="flex items-center justify-between gap-3 text-label-lg font-medium text-primary">
                     <span className="inline-flex items-center gap-1.5">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                       <span>Téléchargement dans le cache local…</span>
                     </span>
                     <span className="font-mono tabular-nums">{whisperLoadProgress} %</span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#E4E4E7]">
-                    <div
-                      className="h-full bg-[#1D4ED8] transition-all duration-150"
-                      style={{ width: `${whisperLoadProgress}%` }}
-                    />
-                  </div>
+                  <LinearProgress
+                    label="Téléchargement du modèle Whisper Base"
+                    value={whisperLoadProgress}
+                    size="md"
+                  />
                 </div>
               ) : whisperStatus === 'ready' || whisperCached ? (
-                <p className="inline-flex items-center gap-1.5 text-[#047857]">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <p className="inline-flex items-center gap-1.5 font-medium text-success">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>
                     Disponible hors ligne
                     {whisperBackend ? ` · ${whisperBackend.toUpperCase()}` : ''}
                   </span>
                 </p>
               ) : whisperStatus === 'error' ? (
-                <p className="text-[#BE123C]">
+                <p className="text-error">
                   {whisperError || 'Impossible de charger Whisper Base pour le moment.'}
                 </p>
               ) : (
-                <p className="text-[#B45309]">Non encore téléchargé dans ce navigateur.</p>
+                <p className="text-warning">Non encore téléchargé dans ce navigateur.</p>
               )}
             </div>
           </div>
 
           {whisperStatus !== 'ready' && whisperStatus !== 'loading' && (
-            <button
-              type="button"
-              onClick={onLoadWhisper}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-xs font-medium text-white hover:bg-[#1E40AF] transition-colors cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>{whisperCached ? 'Charger en mémoire' : 'Télécharger pour usage hors ligne'}</span>
-            </button>
+            <Button variant="filled" className="w-full" onClick={onLoadWhisper}>
+              <Download />
+              <span>
+                {whisperCached ? 'Charger en mémoire' : 'Télécharger pour usage hors ligne'}
+              </span>
+            </Button>
           )}
         </div>
 
         {/* Stockage local & confidentialité */}
-        <div className="rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] p-6 flex flex-col justify-between gap-4">
+        <div className="flex flex-col justify-between gap-5 rounded-xl border border-outline-variant bg-surface-container-lowest p-5 sm:p-6">
           <div>
-            <p className="text-xs font-medium text-[#52525B]">Persistance dans le navigateur</p>
-            <h2 className="mt-1 font-serif text-xl font-semibold text-[#18181B]">
+            <p className="text-label-md text-on-surface-variant">Persistance dans le navigateur</p>
+            <h2 className="mt-1 font-brand text-headline-sm text-on-surface">
               Stockage local (IndexedDB)
             </h2>
-            <p className="mt-2 text-xs leading-relaxed text-[#52525B]">
+            <p className="mt-2 text-body-sm text-on-surface-variant">
               Vos leçons, MP3 d’origine et résultats restent exclusivement sur cet appareil. Effacer
               les données du site ou désinstaller l’application peut les supprimer : exportez vos
               sauvegardes <span className="font-mono">.zip</span>.
             </p>
 
-            <dl className="mt-4 space-y-2 border-t border-[#E4E4E7] pt-3 text-xs">
-              <div className="flex items-center justify-between">
-                <dt className="inline-flex items-center gap-1.5 text-[#52525B]">
-                  <HardDrive className="h-3.5 w-3.5" />
+            <dl className="mt-4 space-y-2.5 border-t border-outline-variant pt-3 text-body-sm">
+              <div className="flex items-center justify-between gap-3">
+                <dt className="inline-flex items-center gap-1.5 text-on-surface-variant">
+                  <HardDrive className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>Espace utilisé</span>
                 </dt>
-                <dd className="font-mono text-[#18181B] tabular-nums">
+                <dd className="font-mono text-on-surface tabular-nums">
                   {storageInfo
                     ? `${formatBytes(storageInfo.usage)} / ${formatBytes(storageInfo.quota)}`
                     : 'Indisponible'}
                 </dd>
               </div>
-              <div className="flex items-center justify-between">
-                <dt className="inline-flex items-center gap-1.5 text-[#52525B]">
-                  <ShieldCheck className="h-3.5 w-3.5" />
+              <div className="flex items-center justify-between gap-3">
+                <dt className="inline-flex items-center gap-1.5 text-on-surface-variant">
+                  <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>Protection persistance</span>
                 </dt>
-                <dd className="font-medium text-[#18181B]">
+                <dd className="font-medium text-on-surface">
                   {storageInfo?.persisted === true
                     ? 'Activée'
                     : storageInfo?.persisted === false
@@ -251,34 +256,43 @@ export const OfflineCenterView: React.FC<OfflineCenterViewProps> = ({
           </div>
 
           {storageInfo?.persisted === false && (
-            <button
-              type="button"
+            <Button
+              variant="outlined"
+              className="w-full"
               onClick={() => void handleRequestPersist()}
-              className="rounded-lg border border-[#E4E4E7] bg-[#FAF9F6] px-4 py-2.5 text-xs font-medium text-[#18181B] hover:bg-[#F4F4F5] transition-colors cursor-pointer"
             >
               Demander un stockage persistant
-            </button>
+            </Button>
           )}
         </div>
       </div>
 
       {/* Garanties de confidentialité */}
-      <div className="mt-6 rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] p-6">
-        <h3 className="text-sm font-semibold text-[#18181B]">
+      <div className="mt-5 rounded-xl border border-outline-variant bg-surface-container-lowest p-5 sm:mt-6 sm:p-6">
+        <h2 className="text-title-md text-on-surface">
           Architecture privée sans serveur externe
-        </h3>
-        <div className="mt-3 grid grid-cols-1 gap-4 text-xs leading-relaxed text-[#52525B] md:grid-cols-3">
+        </h2>
+        <div className="mt-4 grid grid-cols-1 gap-5 text-body-sm text-on-surface-variant md:grid-cols-3">
           <div>
-            <p className="font-medium text-[#18181B]">Aucun compte requis</p>
-            <p className="mt-1">Toutes les fonctions sont accessibles gratuitement sans inscription ni synchronisation cloud.</p>
+            <h3 className="text-title-sm text-on-surface">Aucun compte requis</h3>
+            <p className="mt-1">
+              Toutes les fonctions sont accessibles gratuitement sans inscription ni synchronisation
+              cloud.
+            </p>
           </div>
           <div>
-            <p className="font-medium text-[#18181B]">Voix non conservée</p>
-            <p className="mt-1">Pendant le shadowing, votre voix est transcrite en mémoire vive puis immédiatement libérée.</p>
+            <h3 className="text-title-sm text-on-surface">Voix non conservée</h3>
+            <p className="mt-1">
+              Pendant le shadowing, votre voix est transcrite en mémoire vive puis immédiatement
+              libérée.
+            </p>
           </div>
           <div>
-            <p className="font-medium text-[#18181B]">Sauvegarde portable</p>
-            <p className="mt-1">Chaque leçon s’exporte en fichier .zip avec son MP3 intact, sa transcription et votre progrès.</p>
+            <h3 className="text-title-sm text-on-surface">Sauvegarde portable</h3>
+            <p className="mt-1">
+              Chaque leçon s’exporte en fichier .zip avec son MP3 intact, sa transcription et votre
+              progrès.
+            </p>
           </div>
         </div>
       </div>

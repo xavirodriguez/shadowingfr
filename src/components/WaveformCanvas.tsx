@@ -27,6 +27,49 @@ type DragState =
 const CANVAS_HEIGHT = 132;
 const HANDLE_HIT_PX = 8;
 
+interface CanvasPalette {
+  surface: string;
+  primary: string;
+  error: string;
+  onSurface: string;
+  onSurfaceVariant: string;
+  outlineVariant: string;
+}
+
+function readToken(element: HTMLElement, token: string, fallback: string): string {
+  const value = getComputedStyle(element).getPropertyValue(token).trim();
+  return value || fallback;
+}
+
+function withAlpha(color: string, alpha: number): string {
+  const hex = color.replace('#', '').trim();
+  if (/^[0-9a-fA-F]{3}$/.test(hex) || /^[0-9a-fA-F]{6}$/.test(hex)) {
+    const full =
+      hex.length === 3
+        ? hex
+            .split('')
+            .map((c) => c + c)
+            .join('')
+        : hex;
+    const r = Number.parseInt(full.slice(0, 2), 16);
+    const g = Number.parseInt(full.slice(2, 4), 16);
+    const b = Number.parseInt(full.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return color;
+}
+
+function readPalette(element: HTMLElement): CanvasPalette {
+  return {
+    surface: readToken(element, '--md-sys-color-surface-container-low', '#f1f4f9'),
+    primary: readToken(element, '--md-sys-color-primary', '#1b4fd6'),
+    error: readToken(element, '--md-sys-color-error', '#ba1a1a'),
+    onSurface: readToken(element, '--md-sys-color-on-surface', '#191c20'),
+    onSurfaceVariant: readToken(element, '--md-sys-color-on-surface-variant', '#44474e'),
+    outlineVariant: readToken(element, '--md-sys-color-outline-variant', '#c4c7cf'),
+  };
+}
+
 export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
   peaks,
   durationMs,
@@ -43,6 +86,7 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(800);
   const [dragState, setDragState] = useState<DragState>(null);
+  const [themeVersion, setThemeVersion] = useState(0);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -56,6 +100,13 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
     return () => ro.disconnect();
   }, []);
 
+  // The canvas paints with CSS design tokens; repaint when the color scheme flips.
+  useEffect(() => {
+    const observer = new MutationObserver(() => setThemeVersion((v) => v + 1));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
+
   const totalWidth = Math.max(containerWidth, Math.round(containerWidth * zoom));
   const safeDuration = Math.max(100, durationMs);
 
@@ -65,16 +116,18 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const container = scrollRef.current;
+    if (!canvas || !container) return;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(totalWidth * dpr);
     canvas.height = Math.round(CANVAS_HEIGHT * dpr);
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const palette = readPalette(container);
 
-    // Fond neutre papier
-    ctx.fillStyle = '#FAF9F6';
+    // Fond de la piste
+    ctx.fillStyle = palette.surface;
     ctx.fillRect(0, 0, totalWidth, CANVAS_HEIGHT);
 
     // Régions de segments
@@ -86,36 +139,40 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
       const isInvalid = invalidSegmentIds.has(seg.id);
 
       if (isInvalid) {
-        ctx.fillStyle = 'rgba(190, 18, 60, 0.14)';
+        ctx.fillStyle = withAlpha(palette.error, 0.14);
       } else if (isSelected) {
-        ctx.fillStyle = 'rgba(29, 78, 216, 0.16)';
+        ctx.fillStyle = withAlpha(palette.primary, 0.16);
       } else {
-        ctx.fillStyle = 'rgba(24, 24, 27, 0.05)';
+        ctx.fillStyle = withAlpha(palette.onSurface, 0.05);
       }
       ctx.fillRect(x1, 18, w, CANVAS_HEIGHT - 18);
 
       // Bordures gauche/droite (poignées)
       ctx.fillStyle = isInvalid
-        ? '#BE123C'
+        ? palette.error
         : isSelected
-          ? '#1D4ED8'
-          : 'rgba(82, 82, 91, 0.55)';
+          ? palette.primary
+          : withAlpha(palette.onSurfaceVariant, 0.55);
       ctx.fillRect(x1, 18, 2, CANVAS_HEIGHT - 18);
       ctx.fillRect(x2 - 2, 18, 2, CANVAS_HEIGHT - 18);
 
       // Étiquette de numéro de segment en haut
       if (w >= 26) {
-        ctx.fillStyle = isInvalid ? '#BE123C' : isSelected ? '#1D4ED8' : '#52525B';
+        ctx.fillStyle = isInvalid
+          ? palette.error
+          : isSelected
+            ? palette.primary
+            : palette.onSurfaceVariant;
         ctx.font = '500 10px "IBM Plex Mono", monospace';
         ctx.fillText(`#${seg.order + 1}`, x1 + 5, 31);
       }
     }
 
     // Graduations temporelles
-    ctx.fillStyle = '#E4E4E7';
+    ctx.fillStyle = withAlpha(palette.outlineVariant, 0.75);
     ctx.fillRect(0, 0, totalWidth, 18);
     const stepSec = zoom >= 4 ? 2 : zoom >= 2 ? 5 : safeDuration > 120000 ? 30 : 10;
-    ctx.fillStyle = '#52525B';
+    ctx.fillStyle = palette.onSurfaceVariant;
     ctx.font = '400 10px "IBM Plex Mono", monospace';
     for (let s = 0; s * 1000 <= safeDuration; s += stepSec) {
       const tx = msToX(s * 1000);
@@ -141,17 +198,19 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
         const inSelected = segments.some(
           (s) => s.id === selectedSegmentId && msAtX >= s.startMs && msAtX <= s.endMs,
         );
-        ctx.fillStyle = inSelected ? 'rgba(29, 78, 216, 0.72)' : 'rgba(24, 24, 27, 0.42)';
+        ctx.fillStyle = inSelected
+          ? withAlpha(palette.primary, 0.8)
+          : withAlpha(palette.onSurfaceVariant, 0.5);
         ctx.fillRect(x, centerY - h / 2, barWidth, h);
       }
     } else {
-      ctx.fillStyle = 'rgba(24, 24, 27, 0.16)';
+      ctx.fillStyle = withAlpha(palette.onSurface, 0.18);
       ctx.fillRect(0, centerY - 1, totalWidth, 2);
     }
 
     // Curseur de lecture (playhead)
     const px = msToX(currentTimeMs);
-    ctx.fillStyle = '#18181B';
+    ctx.fillStyle = palette.onSurface;
     ctx.fillRect(px - 1, 0, 2, CANVAS_HEIGHT);
   }, [
     currentTimeMs,
@@ -160,6 +219,7 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
     safeDuration,
     segments,
     selectedSegmentId,
+    themeVersion,
     totalWidth,
     zoom,
   ]);
@@ -251,7 +311,7 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
   return (
     <div
       ref={scrollRef}
-      className="w-full overflow-x-auto rounded-lg border border-[#E4E4E7] bg-[#FAF9F6]"
+      className="w-full overflow-x-auto rounded-lg border border-outline-variant bg-surface-container-low"
     >
       <canvas
         ref={canvasRef}
