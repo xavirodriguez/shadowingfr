@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { WhisperTranscriptionResult } from '../shared/shadowingTypes.ts';
 import {
+  checkWhisperCacheStatus,
   WHISPER_MODEL_ID,
   type WhisperBackend,
   type WhisperWorkerRequest,
@@ -9,24 +11,50 @@ import {
 export type WhisperStatus = 'idle' | 'loading' | 'ready' | 'transcribing' | 'error';
 
 interface PendingRequest {
-  resolve: (text: string) => void;
+  resolve: (result: WhisperTranscriptionResult) => void;
   reject: (err: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  onProgress?: (progress: number) => void;
+  timer?: ReturnType<typeof setTimeout>;
 }
 
-const TRANSCRIBE_TIMEOUT_MS = 25000;
+const SHORT_TRANSCRIBE_TIMEOUT_MS = 30000;
 
 export function useWhisperTranscriber() {
   const [status, setStatus] = useState<WhisperStatus>('idle');
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadFile, setLoadFile] = useState('');
+  const [transcribeProgress, setTranscribeProgress] = useState(0);
   const [backend, setBackend] = useState<WhisperBackend | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [modelCached, setModelCached] = useState<boolean | null>(null);
 
   const workerRef = useRef<Worker | null>(null);
   const pendingRef = useRef<Map<string, PendingRequest>>(new Map());
   const readyRef = useRef(false);
   const counterRef = useRef(0);
+
+  const refreshCacheStatus = useCallback(async () => {
+    const info = await checkWhisperCacheStatus();
+    setModelCached(info.cached);
+    return info;
+  }, []);
+
+  useEffect(() => {
+    void refreshCacheStatus();
+  }, [refreshCacheStatus]);
+
+  const disposeWorker = useCallback((reason?: string) => {
+    for (const pending of pendingRef.current.values()) {
+      if (pending.timer) clearTimeout(pending.timer);
+      pending.reject(new Error(reason ?? 'Opération annulée.'));
+    }
+    pendingRef.current.clear();
+    if (workerRef.current) {
+      workerRef.current.terminate();
+      workerRef.current = null;
+    }
+    readyRef.current = false;
+  }, []);
 
   const ensureWorker = useCallback((): Worker => {
     if (workerRef.current) return workerRef.current;
@@ -59,12 +87,20 @@ export function useWhisperTranscriber() {
         return;
       }
 
+      if (msg.type === 'chunk_progress') {
+        setTranscribeProgress(msg.progress);
+        const pending = pendingRef.current.get(msg.id);
+        pending?.onProgress?.(msg.progress);
+        return;
+      }
+
       if (msg.type === 'ready') {
         readyRef.current = true;
         setBackend(msg.backend);
         setLoadProgress(100);
         setLoadFile('');
         setErrorMessage(null);
+        setModelCached(true);
         setStatus('ready');
         return;
       }
@@ -72,11 +108,16 @@ export function useWhisperTranscriber() {
       if (msg.type === 'result') {
         const pending = pendingRef.current.get(msg.id);
         if (pending) {
-          clearTimeout(pending.timer);
+          if (pending.timer) clearTimeout(pending.timer);
           pendingRef.current.delete(msg.id);
-          pending.resolve(msg.text);
+          pending.resolve({
+            text: msg.text,
+            chunks: msg.chunks,
+            backend: msg.backend,
+          });
         }
         setBackend(msg.backend);
+        setTranscribeProgress(100);
         setStatus(readyRef.current ? 'ready' : 'idle');
         return;
       }
@@ -85,7 +126,7 @@ export function useWhisperTranscriber() {
         if (msg.id) {
           const pending = pendingRef.current.get(msg.id);
           if (pending) {
-            clearTimeout(pending.timer);
+            if (pending.timer) clearTimeout(pending.timer);
             pendingRef.current.delete(msg.id);
             pending.reject(new Error(msg.message));
           }
@@ -99,35 +140,22 @@ export function useWhisperTranscriber() {
     };
 
     worker.onerror = (err) => {
-      const message = err.message || 'Local Whisper worker encountered an error.';
-      readyRef.current = false;
+      const message =
+        err.message || 'Le moteur local Whisper a rencontré une erreur inattendue.';
+      disposeWorker(message);
       setErrorMessage(message);
       setStatus('error');
-      for (const pending of pendingRef.current.values()) {
-        clearTimeout(pending.timer);
-        pending.reject(new Error(message));
-      }
-      pendingRef.current.clear();
     };
 
     workerRef.current = worker;
     return worker;
-  }, []);
+  }, [disposeWorker]);
 
   useEffect(() => {
     return () => {
-      for (const pending of pendingRef.current.values()) {
-        clearTimeout(pending.timer);
-        pending.reject(new Error('Whisper worker disposed.'));
-      }
-      pendingRef.current.clear();
-      if (workerRef.current) {
-        workerRef.current.terminate();
-        workerRef.current = null;
-      }
-      readyRef.current = false;
+      disposeWorker('Worker Whisper fermé.');
     };
-  }, []);
+  }, [disposeWorker]);
 
   const loadModel = useCallback(() => {
     if (readyRef.current) {
@@ -141,15 +169,14 @@ export function useWhisperTranscriber() {
     worker.postMessage(request);
   }, [ensureWorker]);
 
-  const transcribe = useCallback(
+  const transcribePhrase = useCallback(
     (pcm16k: Float32Array): Promise<string> => {
       if (pcm16k.length === 0) {
         return Promise.resolve('');
       }
       const worker = ensureWorker();
       counterRef.current += 1;
-      const id = `asr-${Date.now()}-${counterRef.current}`;
-      // Copy into a dedicated transferable buffer so callers never lose access to their array.
+      const id = `phrase-${Date.now()}-${counterRef.current}`;
       const copy = new Float32Array(pcm16k);
 
       setStatus('transcribing');
@@ -159,10 +186,15 @@ export function useWhisperTranscriber() {
         const timer = setTimeout(() => {
           pendingRef.current.delete(id);
           setStatus(readyRef.current ? 'ready' : 'error');
-          reject(new Error('Local Whisper transcription timed out.'));
-        }, TRANSCRIBE_TIMEOUT_MS);
+          reject(new Error('Délai dépassé lors de la transcription locale.'));
+        }, SHORT_TRANSCRIBE_TIMEOUT_MS);
 
-        pendingRef.current.set(id, { resolve, reject, timer });
+        pendingRef.current.set(id, {
+          resolve: (res) => resolve(res.text),
+          reject,
+          timer,
+        });
+
         const request: WhisperWorkerRequest = {
           type: 'transcribe',
           id,
@@ -175,14 +207,63 @@ export function useWhisperTranscriber() {
     [ensureWorker],
   );
 
+  const transcribeLongAudio = useCallback(
+    (
+      pcm16k: Float32Array,
+      onProgress?: (progress: number) => void,
+    ): Promise<WhisperTranscriptionResult> => {
+      if (pcm16k.length === 0) {
+        return Promise.resolve({ text: '', chunks: [], backend: backend ?? 'wasm' });
+      }
+      const worker = ensureWorker();
+      counterRef.current += 1;
+      const id = `long-${Date.now()}-${counterRef.current}`;
+      const copy = new Float32Array(pcm16k);
+
+      setStatus(readyRef.current ? 'transcribing' : 'loading');
+      setTranscribeProgress(0);
+      setErrorMessage(null);
+
+      return new Promise<WhisperTranscriptionResult>((resolve, reject) => {
+        pendingRef.current.set(id, {
+          resolve,
+          reject,
+          onProgress,
+        });
+
+        const request: WhisperWorkerRequest = {
+          type: 'transcribe_long',
+          id,
+          audio: copy,
+          language: 'french',
+          chunkLengthSec: 30,
+          strideLengthSec: 5,
+        };
+        worker.postMessage(request, [copy.buffer]);
+      });
+    },
+    [backend, ensureWorker],
+  );
+
+  const cancelActive = useCallback(() => {
+    disposeWorker('Transcription annulée par l’utilisateur.');
+    setTranscribeProgress(0);
+    setStatus('idle');
+  }, [disposeWorker]);
+
   return {
     status,
     loadProgress,
     loadFile,
+    transcribeProgress,
     backend,
     errorMessage,
+    modelCached,
     modelId: WHISPER_MODEL_ID,
     loadModel,
-    transcribe,
+    refreshCacheStatus,
+    transcribePhrase,
+    transcribeLongAudio,
+    cancelActive,
   };
 }

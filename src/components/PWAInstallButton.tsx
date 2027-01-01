@@ -41,7 +41,6 @@ export const PWAInstallButton: React.FC = () => {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Fallback if clipboard API is restricted inside a sandboxed iframe
       const input = document.getElementById('standalone-app-url') as HTMLInputElement | null;
       input?.select();
     }
@@ -52,10 +51,10 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={handleClick}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] px-3 py-2 text-xs font-medium text-[#18181B] whitespace-nowrap shrink-0 hover:border-[#1D4ED8] hover:text-[#1D4ED8] transition-colors"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] px-4 py-2 text-xs font-medium text-[#18181B] whitespace-nowrap shrink-0 hover:border-[#1D4ED8] hover:text-[#1D4ED8] transition-colors cursor-pointer"
       >
         <Download className="h-3.5 w-3.5 shrink-0" />
-        <span>Install App</span>
+        <span>Installer l’application</span>
       </button>
 
       {showGuide && (
@@ -73,22 +72,22 @@ export const PWAInstallButton: React.FC = () => {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-medium text-[#52525B]">
-                  {isInIframe ? 'Preview Frame Detected' : 'Optional Desktop App'}
+                  {isInIframe ? 'Fenêtre d’aperçu détectée' : 'Application autonome'}
                 </p>
                 <h2
                   id="pwa-install-guide-title"
                   className="mt-1 font-serif text-xl font-semibold text-[#18181B]"
                 >
                   {isInIframe
-                    ? 'Open Standalone URL to Install'
+                    ? 'Ouvrir l’URL autonome pour installer'
                     : isIOS
-                      ? 'Add to iPhone or iPad'
-                      : 'Install on Windows (No Download Needed)'}
+                      ? 'Ajouter sur iPhone ou iPad'
+                      : 'Installer ShadowingFR sur votre ordinateur'}
                 </h2>
               </div>
               <button
                 type="button"
-                aria-label="Close install guide"
+                aria-label="Fermer le guide d’installation"
                 onClick={() => setShowGuide(false)}
                 className="rounded-lg p-1 text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#18181B] transition-colors"
               >
@@ -99,17 +98,10 @@ export const PWAInstallButton: React.FC = () => {
             {isInIframe ? (
               <div className="mt-4 space-y-3 text-sm leading-relaxed text-[#52525B]">
                 <p>
-                  This preview runs inside an embedded frame, so Edge or Chrome&apos;s browser menu
-                  would install the parent workspace instead of{' '}
-                  <strong className="font-medium text-[#18181B]">Parlons Français</strong>.
+                  Cet aperçu s’exécute dans un cadre intégré. Ouvrez l’URL autonome dans un nouvel
+                  onglet puis cliquez sur{' '}
+                  <strong className="font-medium text-[#18181B]">Installer l’application</strong>.
                 </p>
-                <p>
-                  Publish the app to its own live URL (or open the standalone link below directly in
-                  a new Windows browser tab), then click{' '}
-                  <strong className="font-medium text-[#18181B]">Install App</strong> from that
-                  tab to install Parlons Français with its cobalt PF icon.
-                </p>
-
                 {standaloneUrl && (
                   <div className="flex items-center gap-2 pt-1">
                     <input
@@ -117,8 +109,8 @@ export const PWAInstallButton: React.FC = () => {
                       type="text"
                       readOnly
                       value={standaloneUrl}
-                      aria-label="Standalone app URL"
-                      className="min-w-0 flex-1 rounded-lg border border-[#E4E4E7] bg-[#FAF9F6] px-3 py-2 font-mono text-xs text-[#18181B] focus:border-[#1D4ED8] focus:outline-none"
+                      aria-label="URL autonome de l’application"
+                      className="min-w-0 flex-1 rounded-lg border border-[#E4E4E7] bg-[#FAF9F6] px-3 py-2 font-mono text-xs text-[#18181B]"
                     />
                     <button
                       type="button"
@@ -128,67 +120,42 @@ export const PWAInstallButton: React.FC = () => {
                       {copied ? (
                         <>
                           <Check className="h-3.5 w-3.5 text-[#047857]" />
-                          <span className="text-[#047857]">Copied</span>
+                          <span className="text-[#047857]">Copié</span>
                         </>
                       ) : (
                         <>
                           <Copy className="h-3.5 w-3.5" />
-                          <span>Copy URL</span>
+                          <span>Copier</span>
                         </>
                       )}
                     </button>
                   </div>
                 )}
-
-                <p className="border-t border-[#E4E4E7] pt-3 text-xs text-[#52525B]">
-                  Note: Dexie.js sessions saved in a browser are stored per URL, so use your
-                  published live URL as your permanent practice link.
-                </p>
               </div>
             ) : isIOS ? (
               <ol className="mt-4 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-[#52525B]">
                 <li>
-                  Tap the <strong className="font-medium text-[#18181B]">Share</strong> button in
-                  Safari&apos;s toolbar.
+                  Touchez <strong className="font-medium text-[#18181B]">Partager</strong> dans
+                  Safari.
                 </li>
                 <li>
-                  Scroll down and choose{' '}
-                  <strong className="font-medium text-[#18181B]">Add to Home Screen</strong>.
+                  Sélectionnez{' '}
+                  <strong className="font-medium text-[#18181B]">Sur l’écran d’accueil</strong>.
                 </li>
                 <li>
-                  Open <strong className="font-medium text-[#18181B]">Parlons</strong> from your
-                  home screen in full standalone mode.
+                  Lancez <strong className="font-medium text-[#18181B]">ShadowingFR</strong> en
+                  mode autonome.
                 </li>
               </ol>
             ) : (
               <div className="mt-4 space-y-3 text-sm leading-relaxed text-[#52525B]">
                 <p>
-                  Parlons Français runs right inside Microsoft Edge or Google Chrome with zero
-                  extra software to install. To pin it as a standalone Windows app:
-                </p>
-                <ol className="list-decimal space-y-2 pl-5">
-                  <li>
-                    <strong className="font-medium text-[#18181B]">Microsoft Edge:</strong> click
-                    the <strong className="font-medium text-[#18181B]">…</strong> menu →{' '}
-                    <strong className="font-medium text-[#18181B]">Apps</strong> →{' '}
-                    <strong className="font-medium text-[#18181B]">
-                      Install this site as an app
-                    </strong>
-                    .
-                  </li>
-                  <li>
-                    <strong className="font-medium text-[#18181B]">Google Chrome:</strong> click
-                    the install icon on the right side of the address bar (or{' '}
-                    <strong className="font-medium text-[#18181B]">
-                      ⋮ → Cast, save, and share → Install page as app
-                    </strong>
-                    ).
-                  </li>
-                </ol>
-                <p className="border-t border-[#E4E4E7] pt-3 text-xs text-[#52525B]">
-                  Saved sessions, rounds, and downloaded MP3s work offline from your browser.
-                  Generating new Gemini audio or refreshing Wikipedia picks requires an internet
-                  connection.
+                  Dans Edge ou Chrome, utilisez l’icône d’installation dans la barre d’adresse (ou
+                  menu → <strong className="font-medium text-[#18181B]">Applications</strong> →{' '}
+                  <strong className="font-medium text-[#18181B]">
+                    Installer ce site comme application
+                  </strong>
+                  ).
                 </p>
               </div>
             )}
@@ -199,7 +166,7 @@ export const PWAInstallButton: React.FC = () => {
                 onClick={() => setShowGuide(false)}
                 className="rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-medium text-white hover:bg-[#1E40AF] transition-colors"
               >
-                Done
+                Fermer
               </button>
             </div>
           </div>

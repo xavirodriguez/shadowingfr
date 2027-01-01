@@ -1,17 +1,7 @@
-import 'dotenv/config';
 import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { createApiApp } from './src/server/app.ts';
-import { loadServerConfig } from './src/server/config.ts';
-import { DailyQueueService } from './src/server/dailyQueue.ts';
-import { GenerationService } from './src/server/generationService.ts';
-import { GeminiPassageScorer } from './src/server/passageScorer.ts';
-import { FileStorage } from './src/server/storage.ts';
-import { GeminiSystemDesignGenerator } from './src/server/systemDesignGenerator.ts';
-import { GeminiTtsProvider } from './src/server/ttsProvider.ts';
-import { WikipediaTextSource } from './src/server/wikipediaSource.ts';
 
 function parseCliPort(defaultPort: number): number {
   const args = process.argv.slice(2);
@@ -25,35 +15,14 @@ function parseCliPort(defaultPort: number): number {
       if (Number.isFinite(parsed) && parsed > 0) return parsed;
     }
   }
+  const envPort = Number.parseInt(process.env['PORT'] ?? '', 10);
+  if (Number.isFinite(envPort) && envPort > 0) return envPort;
   return defaultPort;
 }
 
 async function main(): Promise<void> {
-  const config = loadServerConfig();
-  const listenPort = parseCliPort(config.port);
-  const storage = new FileStorage(config.dataDir);
-  await storage.ensureDirs();
-
-  const ttsProvider = new GeminiTtsProvider(config.geminiApiKey);
-  const generationService = new GenerationService(storage, ttsProvider, {
-    concurrency: config.ttsConcurrency,
-    unitDelayMs: config.ttsUnitDelayMs,
-  });
-
-  const wikipediaSource = new WikipediaTextSource();
-  const passageScorer = new GeminiPassageScorer(config.geminiApiKey);
-  const dailyQueueService = new DailyQueueService(storage, wikipediaSource, passageScorer);
-  const systemDesignGenerator = new GeminiSystemDesignGenerator(config.geminiApiKey);
-
-  const app = createApiApp({
-    config,
-    storage,
-    ttsProvider,
-    generationService,
-    dailyQueueService,
-    systemDesignGenerator,
-  });
-
+  const listenPort = parseCliPort(3000);
+  const app = express();
   const httpServer = http.createServer(app);
   let viteReady = process.env['NODE_ENV'] === 'production';
 
@@ -73,36 +42,26 @@ async function main(): Promise<void> {
         },
       }),
     );
-    app.get('*', (req, res, next) => {
-      if (req.path.startsWith('/api')) {
-        next();
-        return;
-      }
+    app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
-    // Hold non-API requests briefly until Vite middleware finishes mounting
     let viteMiddleware: express.RequestHandler | null = null;
     app.use((req, res, next) => {
-      if (req.path.startsWith('/api')) {
-        next();
-        return;
-      }
       if (viteMiddleware) {
         viteMiddleware(req, res, next);
         return;
       }
       if (!viteReady) {
-        res.status(503).setHeader('Retry-After', '1').send('Starting application…');
+        res.status(503).setHeader('Retry-After', '1').send('Démarrage de ShadowingFR…');
         return;
       }
       next();
     });
 
-    // Bind port immediately so startup probes connect right away
     await new Promise<void>((resolve) => {
       httpServer.listen(listenPort, '0.0.0.0', () => {
-        console.log(`Parlons Français server listening on http://0.0.0.0:${listenPort}`);
+        console.log(`ShadowingFR server listening on http://0.0.0.0:${listenPort}`);
         resolve();
       });
     });
@@ -158,11 +117,11 @@ async function main(): Promise<void> {
   }
 
   httpServer.listen(listenPort, '0.0.0.0', () => {
-    console.log(`Parlons Français server listening on http://0.0.0.0:${listenPort}`);
+    console.log(`ShadowingFR server listening on http://0.0.0.0:${listenPort}`);
   });
 }
 
 main().catch((err: unknown) => {
-  console.error('Failed to start Parlons Français server:', err);
+  console.error('Failed to start ShadowingFR server:', err);
   process.exit(1);
 });

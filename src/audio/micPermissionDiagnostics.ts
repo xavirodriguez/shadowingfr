@@ -19,8 +19,8 @@ export function checkBrowserAudioSupport(): MicDiagnostic | null {
   if (typeof window === 'undefined') {
     return {
       code: 'UNSUPPORTED',
-      title: 'Browser environment required',
-      message: 'Microphone capture is only available in a web browser.',
+      title: 'Environnement navigateur requis',
+      message: 'La capture micro fonctionne uniquement dans un navigateur web.',
       blocking: true,
     };
   }
@@ -28,9 +28,9 @@ export function checkBrowserAudioSupport(): MicDiagnostic | null {
   if (!window.isSecureContext) {
     return {
       code: 'INSECURE_CONTEXT',
-      title: 'Secure context (HTTPS) required',
+      title: 'Contexte sécurisé (HTTPS) requis',
       message:
-        'Microphone capture requires a secure HTTPS or localhost origin. Open this studio over HTTPS to grant microphone access.',
+        'L’accès au microphone nécessite une connexion HTTPS ou localhost. Ouvrez l’application en HTTPS pour autoriser le micro.',
       blocking: true,
     };
   }
@@ -38,9 +38,9 @@ export function checkBrowserAudioSupport(): MicDiagnostic | null {
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
     return {
       code: 'UNSUPPORTED',
-      title: 'Microphone API unavailable',
+      title: 'API microphone indisponible',
       message:
-        'This browser does not expose navigator.mediaDevices.getUserMedia. Try a current Chromium, Firefox, or Safari browser.',
+        'Ce navigateur ne prend pas en charge la capture micro locale. Essayez une version récente de Chrome, Edge, Firefox ou Safari.',
       blocking: true,
     };
   }
@@ -48,9 +48,9 @@ export function checkBrowserAudioSupport(): MicDiagnostic | null {
   if (typeof AudioContext === 'undefined' || typeof AudioWorkletNode === 'undefined') {
     return {
       code: 'UNSUPPORTED',
-      title: 'AudioWorklet unsupported',
+      title: 'AudioWorklet non pris en charge',
       message:
-        'This browser lacks AudioContext or AudioWorklet support needed for local speech detection.',
+        'Votre navigateur ne dispose pas de AudioContext ou AudioWorklet nécessaires à l’analyse vocale locale.',
       blocking: true,
     };
   }
@@ -69,9 +69,9 @@ export function diagnoseGetUserMediaError(err: unknown): MicDiagnostic {
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
     return {
       code: 'PERMISSION_DENIED',
-      title: 'Microphone permission denied',
+      title: 'Accès au microphone refusé',
       message:
-        'Allow microphone access in your browser site settings (or iframe permission prompt) and run the microphone test again.',
+        'Autorisez le microphone dans les paramètres du navigateur puis réessayez.',
       blocking: true,
     };
   }
@@ -79,9 +79,9 @@ export function diagnoseGetUserMediaError(err: unknown): MicDiagnostic {
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
     return {
       code: 'NO_DEVICE',
-      title: 'No microphone detected',
+      title: 'Aucun microphone détecté',
       message:
-        'Connect a microphone or headset and make sure an input device is enabled in your operating system settings.',
+        'Connectez un microphone ou un casque et vérifiez qu’il est activé dans les réglages système.',
       blocking: true,
     };
   }
@@ -89,20 +89,20 @@ export function diagnoseGetUserMediaError(err: unknown): MicDiagnostic {
   if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
     return {
       code: 'DEVICE_BUSY',
-      title: 'Microphone unavailable or in use',
+      title: 'Microphone occupé ou indisponible',
       message:
-        'Another application or browser tab may be locking your microphone. Close conflicting audio apps and try again.',
+        'Une autre application utilise peut-être votre microphone. Fermez-la puis réessayez.',
       blocking: true,
     };
   }
 
   return {
     code: 'UNKNOWN',
-    title: 'Could not access microphone',
+    title: 'Impossible d’ouvrir le microphone',
     message:
       err instanceof Error
         ? err.message
-        : 'An unexpected error occurred while opening the microphone stream.',
+        : 'Une erreur inattendue est survenue lors de l’activation du microphone.',
     blocking: true,
   };
 }

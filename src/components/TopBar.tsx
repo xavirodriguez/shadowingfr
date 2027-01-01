@@ -1,94 +1,65 @@
 import React from 'react';
-import { PWAInstallButton } from './PWAInstallButton.tsx';
 
-export type AppView = 'library' | 'compose' | 'studio' | 'history' | 'system-design';
+export type AppView = 'library' | 'import' | 'editor' | 'practice' | 'offline';
 
 interface TopBarProps {
   activeView: AppView;
-  hasActiveSession: boolean;
   onNavigate: (view: AppView) => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({
-  activeView,
-  hasActiveSession,
-  onNavigate,
-}) => {
+export const TopBar: React.FC<TopBarProps> = ({ activeView, onNavigate }) => {
+  const linkClass = (isActive: boolean) =>
+    `text-sm font-medium whitespace-nowrap shrink-0 transition-colors pb-0.5 border-b ${
+      isActive
+        ? 'text-[#18181B] border-[#1D4ED8]'
+        : 'text-[#52525B] border-transparent hover:text-[#18181B]'
+    }`;
+
   return (
-    <header className="border-b border-[#E4E4E7] bg-[#FFFFFF]">
-      <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-8 px-6 py-4">
+    <header className="sticky top-0 z-40 border-b border-[#E4E4E7] bg-[#FAF9F6]/95 backdrop-blur-xs">
+      <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-8 px-6">
+        {/* Zone 1 : Marque seule */}
         <button
           type="button"
           onClick={() => onNavigate('library')}
-          className="font-serif text-xl font-semibold tracking-tight text-[#18181B] whitespace-nowrap shrink-0 hover:opacity-80 transition-opacity"
+          className="font-serif text-xl font-semibold tracking-tight text-[#18181B] whitespace-nowrap shrink-0 cursor-pointer"
         >
-          Parlons Français
+          ShadowingFR
         </button>
 
-        <nav
-          aria-label="Primary"
-          className="flex items-center gap-6 text-sm font-medium text-[#52525B]"
-        >
+        {/* Zone 2 : Navigation épurée */}
+        <nav className="flex items-center gap-6" aria-label="Navigation principale">
           <button
             type="button"
             onClick={() => onNavigate('library')}
-            className={`whitespace-nowrap shrink-0 border-b-2 py-1 transition-colors ${
-              activeView === 'library'
-                ? 'border-[#1D4ED8] text-[#18181B]'
-                : 'border-transparent hover:text-[#18181B]'
-            }`}
+            className={linkClass(activeView === 'library' || activeView === 'practice' || activeView === 'editor')}
           >
-            Sessions
+            Bibliothèque
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('studio')}
-            disabled={!hasActiveSession}
-            className={`whitespace-nowrap shrink-0 border-b-2 py-1 transition-colors ${
-              activeView === 'studio'
-                ? 'border-[#1D4ED8] text-[#18181B]'
-                : hasActiveSession
-                  ? 'border-transparent hover:text-[#18181B]'
-                  : 'border-transparent text-[#A1A1AA] cursor-not-allowed'
-            }`}
+            onClick={() => onNavigate('import')}
+            className={linkClass(activeView === 'import')}
           >
-            Practice Studio
+            Importer
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('history')}
-            disabled={!hasActiveSession}
-            className={`whitespace-nowrap shrink-0 border-b-2 py-1 transition-colors ${
-              activeView === 'history'
-                ? 'border-[#1D4ED8] text-[#18181B]'
-                : hasActiveSession
-                  ? 'border-transparent hover:text-[#18181B]'
-                  : 'border-transparent text-[#A1A1AA] cursor-not-allowed'
-            }`}
+            onClick={() => onNavigate('offline')}
+            className={linkClass(activeView === 'offline')}
           >
-            Round History
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('system-design')}
-            className={`whitespace-nowrap shrink-0 border-b-2 py-1 transition-colors ${
-              activeView === 'system-design'
-                ? 'border-[#1D4ED8] text-[#18181B]'
-                : 'border-transparent hover:text-[#18181B]'
-            }`}
-          >
-            System Design
+            Hors ligne
           </button>
         </nav>
 
-        <div className="flex shrink-0 items-center gap-2.5">
-          <PWAInstallButton />
+        {/* Zone 3 : Action principale unique */}
+        <div className="flex items-center shrink-0">
           <button
             type="button"
-            onClick={() => onNavigate('compose')}
-            className="rounded-lg bg-[#1D4ED8] px-4 py-2 text-sm font-medium text-white whitespace-nowrap shrink-0 hover:bg-[#1E40AF] transition-colors"
+            onClick={() => onNavigate('import')}
+            className="rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-medium text-white whitespace-nowrap shrink-0 hover:bg-[#1E40AF] transition-colors cursor-pointer"
           >
-            New Session
+            Nouvelle leçon
           </button>
         </div>
       </div>

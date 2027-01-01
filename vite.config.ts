@@ -15,11 +15,11 @@ export default defineConfig(() => {
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: '/',
-          name: 'Parlons Français',
-          short_name: 'Parlons',
+          name: 'ShadowingFR',
+          short_name: 'ShadowingFR',
           description:
-            'French speaking practice studio with local voice-activity verification and offline audio playback.',
-          lang: 'en',
+            'Studio gratuit, privé et 100 % hors ligne pour pratiquer le shadowing en français à partir de vos propres fichiers MP3.',
+          lang: 'fr',
           theme_color: '#1D4ED8',
           background_color: '#FAF9F6',
           display: 'standalone',
@@ -53,7 +53,6 @@ export default defineConfig(() => {
           globIgnores: ['**/*whisper*.js', '**/*.wasm', '**/*.onnx'],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           navigateFallback: 'index.html',
-          navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
