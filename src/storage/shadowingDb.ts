@@ -79,16 +79,27 @@ export async function saveLesson(lesson: Lesson): Promise<void> {
   await db.lessons.put(lesson);
 }
 
+async function toStoredAudioBlob(audioBlob: Blob, mimeType: string): Promise<Blob> {
+  const safeMime = mimeType || audioBlob.type || 'audio/mpeg';
+  if (typeof audioBlob.arrayBuffer === 'function') {
+    const bytes = await audioBlob.arrayBuffer();
+    return new Blob([bytes], { type: safeMime });
+  }
+  return audioBlob.type ? audioBlob : new Blob([audioBlob], { type: safeMime });
+}
+
 export async function saveLessonWithAudio(lesson: Lesson, audioBlob: Blob): Promise<void> {
   const db = getShadowingDb();
   if (!db) throw new Error('Stockage local IndexedDB indisponible.');
+  const mimeType = lesson.audioMimeType || audioBlob.type || 'audio/mpeg';
+  const storedBlob = await toStoredAudioBlob(audioBlob, mimeType);
   await db.transaction('rw', [db.lessons, db.audioBlobs], async () => {
     await db.lessons.put(lesson);
     await db.audioBlobs.put({
       lessonId: lesson.id,
-      blob: audioBlob,
-      mimeType: lesson.audioMimeType || audioBlob.type || 'audio/mpeg',
-      sizeBytes: audioBlob.size,
+      blob: storedBlob,
+      mimeType,
+      sizeBytes: storedBlob.size,
       savedAt: Date.now(),
     });
   });
@@ -101,13 +112,15 @@ export async function saveImportedBundle(
 ): Promise<void> {
   const db = getShadowingDb();
   if (!db) throw new Error('Stockage local IndexedDB indisponible.');
+  const mimeType = lesson.audioMimeType || audioBlob.type || 'audio/mpeg';
+  const storedBlob = await toStoredAudioBlob(audioBlob, mimeType);
   await db.transaction('rw', [db.lessons, db.audioBlobs, db.attempts], async () => {
     await db.lessons.put(lesson);
     await db.audioBlobs.put({
       lessonId: lesson.id,
-      blob: audioBlob,
-      mimeType: lesson.audioMimeType || audioBlob.type || 'audio/mpeg',
-      sizeBytes: audioBlob.size,
+      blob: storedBlob,
+      mimeType,
+      sizeBytes: storedBlob.size,
       savedAt: Date.now(),
     });
     if (attempts.length > 0) {
@@ -130,7 +143,15 @@ export async function getLessonAudioBlob(lessonId: string): Promise<StoredLesson
   const db = getShadowingDb();
   if (!db) return null;
   try {
-    return (await db.audioBlobs.get(lessonId)) ?? null;
+    const record = (await db.audioBlobs.get(lessonId)) ?? null;
+    if (!record || !record.blob) return null;
+    if (!record.blob.type && record.mimeType) {
+      return {
+        ...record,
+        blob: new Blob([record.blob], { type: record.mimeType }),
+      };
+    }
+    return record;
   } catch {
     return null;
   }

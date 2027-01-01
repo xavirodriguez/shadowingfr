@@ -70,7 +70,12 @@ export function App() {
   const openLessonWithAudio = useCallback(
     async (lessonId: string, targetView: 'editor' | 'practice') => {
       const stored = await getLessonAudioBlob(lessonId);
-      setActiveAudioBlob(stored?.blob ?? null);
+      const safeBlob = stored?.blob
+        ? stored.blob.type
+          ? stored.blob
+          : new Blob([stored.blob], { type: stored.mimeType || 'audio/mpeg' })
+        : null;
+      setActiveAudioBlob(safeBlob);
       setActiveLessonId(lessonId);
       setView(targetView);
     },

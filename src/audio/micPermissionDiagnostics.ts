@@ -45,17 +45,33 @@ export function checkBrowserAudioSupport(): MicDiagnostic | null {
     };
   }
 
-  if (typeof AudioContext === 'undefined' || typeof AudioWorkletNode === 'undefined') {
+  const AudioCtxCtor =
+    window.AudioContext ||
+    (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+
+  if (typeof AudioCtxCtor === 'undefined') {
     return {
       code: 'UNSUPPORTED',
-      title: 'AudioWorklet non pris en charge',
+      title: 'Web Audio non pris en charge',
       message:
-        'Votre navigateur ne dispose pas de AudioContext ou AudioWorklet nécessaires à l’analyse vocale locale.',
+        'Votre navigateur ne dispose pas de AudioContext nécessaire à l’analyse vocale locale.',
       blocking: true,
     };
   }
 
   return null;
+}
+
+export function diagnoseAudioPipelineError(err: unknown): MicDiagnostic {
+  const detail = err instanceof Error ? err.message : '';
+  return {
+    code: 'UNKNOWN',
+    title: 'Initialisation audio impossible',
+    message: detail
+      ? `Le micro est autorisé, mais le moteur audio local n’a pas pu démarrer (${detail}).`
+      : 'Le micro est autorisé, mais le moteur audio local n’a pas pu démarrer dans ce navigateur.',
+    blocking: true,
+  };
 }
 
 export function diagnoseGetUserMediaError(err: unknown): MicDiagnostic {
@@ -71,7 +87,7 @@ export function diagnoseGetUserMediaError(err: unknown): MicDiagnostic {
       code: 'PERMISSION_DENIED',
       title: 'Accès au microphone refusé',
       message:
-        'Autorisez le microphone dans les paramètres du navigateur puis réessayez.',
+        'Autorisez le microphone dans les paramètres du navigateur (et vérifiez qu’il n’est pas bloqué par le cadre d’affichage) puis réessayez.',
       blocking: true,
     };
   }
@@ -92,6 +108,16 @@ export function diagnoseGetUserMediaError(err: unknown): MicDiagnostic {
       title: 'Microphone occupé ou indisponible',
       message:
         'Une autre application utilise peut-être votre microphone. Fermez-la puis réessayez.',
+      blocking: true,
+    };
+  }
+
+  if (name === 'OverconstrainedError') {
+    return {
+      code: 'NO_DEVICE',
+      title: 'Configuration microphone incompatible',
+      message:
+        'Votre microphone ne prend pas en charge les paramètres demandés. Essayez un autre périphérique audio.',
       blocking: true,
     };
   }

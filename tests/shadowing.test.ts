@@ -16,7 +16,11 @@ import {
   evaluateShadowingAttempt,
 } from '../src/shared/shadowingEvaluation.ts';
 import type { Lesson, LessonSegment, PracticeAttempt } from '../src/shared/shadowingTypes.ts';
-import { buildSegmentsFromWhisperOutput } from '../src/shared/whisperSegmentation.ts';
+import {
+  buildSegmentsFromWhisperOutput,
+  countSegmentWords,
+  groupSegmentsIntoParagraphs,
+} from '../src/shared/whisperSegmentation.ts';
 import {
   deleteLessonCascade,
   getAllLessons,
@@ -102,7 +106,7 @@ describe('ShadowingFR segment integrity & editing', () => {
 });
 
 describe('Whisper timestamp segmentation', () => {
-  it('converts Whisper chunks and splits multi-sentence chunks chronologically', () => {
+  it('groups short adjacent sentences into one coherent mini-paragraph up to 50 words', () => {
     const segs = buildSegmentsFromWhisperOutput(
       'Bonjour à tous. Comment allez-vous ? Très bien merci.',
       [
@@ -117,9 +121,44 @@ describe('Whisper timestamp segmentation', () => {
       ],
       9000,
     );
-    expect(segs.length).toBeGreaterThanOrEqual(2);
+    expect(segs.length).toBe(1);
+    expect(segs[0]?.text).toBe('Bonjour à tous. Comment allez-vous ? Très bien merci.');
+    expect(segs[0]?.startMs).toBe(0);
+    expect(segs[0]?.endMs).toBe(9000);
     expect(validateSegments(segs, 9000).valid).toBe(true);
-    expect(segs[segs.length - 1]?.endMs).toBe(9000);
+  });
+
+  it('splits multi-sentence transcripts into mini-paragraphs capped at 50 words on sentence boundaries', () => {
+    const s1 = 'Chaque matin, je me réveille très tôt pour écouter les nouvelles en français et préparer mon petit déjeuner.';
+    const s2 = 'Ensuite, je marche tranquillement jusqu’à la gare en observant les gens qui commencent leur journée dans le quartier.';
+    const s3 = 'Pendant le trajet en train, je relis mes notes et je répète quelques expressions utiles à voix basse.';
+    const s4 = 'Le soir venu, je discute avec mes collègues de nos projets futurs et nous planifions les prochaines étapes.';
+    const segs = buildSegmentsFromWhisperOutput(
+      `${s1} ${s2} ${s3} ${s4}`,
+      [
+        { text: `${s1} ${s2}`, timestamp: [0, 12] },
+        { text: `${s3} ${s4}`, timestamp: [12.4, 24] },
+      ],
+      24000,
+    );
+    expect(segs.length).toBe(2);
+    expect(countSegmentWords(segs[0]!.text)).toBeLessThanOrEqual(50);
+    expect(countSegmentWords(segs[1]!.text)).toBeLessThanOrEqual(50);
+    expect(segs[0]?.text.endsWith('.')).toBe(true);
+    expect(segs[1]?.text.endsWith('.')).toBe(true);
+    expect(validateSegments(segs, 24000).valid).toBe(true);
+  });
+
+  it('respects duration cap when regrouping existing segments with long pauses', () => {
+    const existing: LessonSegment[] = [
+      { id: 's1', order: 0, text: 'Première phrase courte.', startMs: 0, endMs: 10000 },
+      { id: 's2', order: 1, text: 'Deuxième phrase courte.', startMs: 10500, endMs: 22000 },
+      { id: 's3', order: 2, text: 'Troisième phrase courte.', startMs: 22500, endMs: 32000 },
+    ];
+    const grouped = groupSegmentsIntoParagraphs(existing, { maxWords: 50, maxDurationMs: 28000 });
+    expect(grouped.length).toBe(2);
+    expect(grouped[0]?.endMs).toBe(22000);
+    expect(grouped[1]?.startMs).toBe(22500);
   });
 });
 

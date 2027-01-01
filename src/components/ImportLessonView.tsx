@@ -59,7 +59,7 @@ function getStageLabel(stage: ImportStage): string {
     case 'transcribing':
       return 'Transcription locale en cours (traitement dans le navigateur)…';
     case 'segmenting':
-      return 'Génération des phrases et des intervalles temporels…';
+      return 'Regroupement en mini-paragraphes (jusqu’à 50 mots) et repères temporels…';
     default:
       return '';
   }

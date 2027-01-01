@@ -29,6 +29,11 @@ import {
   type LessonSegment,
   type PlaybackSpeed,
 } from '../shared/shadowingTypes.ts';
+import {
+  countSegmentWords,
+  DEFAULT_MAX_SEGMENT_WORDS,
+  groupSegmentsIntoParagraphs,
+} from '../shared/whisperSegmentation.ts';
 import { WaveformCanvas } from './WaveformCanvas.tsx';
 import { Button } from './ui/Button.tsx';
 import { InlineMessage } from './ui/InlineMessage.tsx';
@@ -248,6 +253,25 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
     setNotice({ type: 'ok', text: 'Segments fusionnés.' });
   };
 
+  const handleRegroupParagraphs = () => {
+    const grouped = groupSegmentsIntoParagraphs(segments, {
+      maxWords: DEFAULT_MAX_SEGMENT_WORDS,
+    });
+    if (grouped.length === segments.length) {
+      setNotice({
+        type: 'ok',
+        text: `Les segments sont déjà regroupés (jusqu’à ${DEFAULT_MAX_SEGMENT_WORDS} mots chacun).`,
+      });
+      return;
+    }
+    setSegments(grouped);
+    setSelectedId(grouped[0]?.id ?? null);
+    setNotice({
+      type: 'ok',
+      text: `${segments.length} segments regroupés en ${grouped.length} paragraphe${grouped.length > 1 ? 's' : ''} (jusqu’à ${DEFAULT_MAX_SEGMENT_WORDS} mots).`,
+    });
+  };
+
   const handleDelete = (segId: string) => {
     setSegments((prev) => removeSegmentById(prev, segId));
     if (selectedId === segId) {
@@ -358,6 +382,18 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {segments.length > 1 && (
+            <Button
+              variant="outlined"
+              size="sm"
+              disabled={saving}
+              onClick={handleRegroupParagraphs}
+              title={`Regrouper les phrases consécutives en mini-paragraphes (max. ${DEFAULT_MAX_SEGMENT_WORDS} mots)`}
+            >
+              <Combine />
+              <span>Regrouper (≤ {DEFAULT_MAX_SEGMENT_WORDS} mots)</span>
+            </Button>
+          )}
           <Button
             variant="outlined"
             size="sm"
@@ -561,7 +597,7 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
                       Phrase {idx + 1}
                     </button>
                     <span className="font-mono text-label-sm text-on-surface-variant tabular-nums">
-                      {((seg.endMs - seg.startMs) / 1000).toFixed(1)} s
+                      {countSegmentWords(seg.text)} mots · {((seg.endMs - seg.startMs) / 1000).toFixed(1)} s
                     </span>
                   </div>
 
@@ -622,10 +658,10 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
                   </label>
                   <textarea
                     id={`text-${seg.id}`}
-                    rows={2}
+                    rows={3}
                     value={seg.text}
                     onChange={(e) => updateSegmentText(seg.id, e.target.value)}
-                    className="field min-h-[4.5rem] resize-y font-brand text-body-lg leading-relaxed"
+                    className="field min-h-[5.5rem] resize-y font-brand text-body-lg leading-relaxed"
                   />
 
                   {segErrors.length > 0 && (

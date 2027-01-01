@@ -4,6 +4,7 @@ import { AdaptiveEnergyVad, computeNoiseFloorRms } from './AdaptiveEnergyVad.ts'
 import { createAudioCaptureWorkletUrl } from './audioCapture.worklet.ts';
 import {
   checkBrowserAudioSupport,
+  diagnoseAudioPipelineError,
   diagnoseGetUserMediaError,
   type MicDiagnostic,
 } from './micPermissionDiagnostics.ts';
@@ -27,6 +28,16 @@ export interface LiveVadSnapshot {
 
 const MAX_PCM_CAPTURE_SAMPLES = 16000 * 30;
 
+function getAudioContextConstructor(): typeof AudioContext {
+  const ctor =
+    window.AudioContext ||
+    (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!ctor) {
+    throw new Error('AudioContext indisponible dans ce navigateur.');
+  }
+  return ctor;
+}
+
 function concatFloat32Chunks(chunks: Float32Array[], totalLength: number): Float32Array {
   const merged = new Float32Array(totalLength);
   let offset = 0;
@@ -37,6 +48,11 @@ function concatFloat32Chunks(chunks: Float32Array[], totalLength: number): Float
   return merged;
 }
 
+function isTrackLive(stream: MediaStream | null): boolean {
+  if (!stream) return false;
+  return stream.getAudioTracks().some((t) => t.readyState === 'live');
+}
+
 export function useMicrophoneSession() {
   const [liveRms, setLiveRms] = useState(0);
   const [micReady, setMicReady] = useState(false);
@@ -44,6 +60,8 @@ export function useMicrophoneSession() {
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const workletNodeRef = useRef<AudioWorkletNode | null>(null);
+  const scriptNodeRef = useRef<ScriptProcessorNode | null>(null);
+  const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const resamplerRef = useRef<PolyphaseFirResampler | null>(null);
   const workletUrlRef = useRef<string | null>(null);
   const sampleListenerRef = useRef<((samples16k: Float32Array) => void) | null>(null);
@@ -52,6 +70,7 @@ export function useMicrophoneSession() {
     sampleListenerRef.current = null;
     if (workletNodeRef.current) {
       try {
+        workletNodeRef.current.port.onmessage = null;
         workletNodeRef.current.port.postMessage({ type: 'stop' });
         workletNodeRef.current.disconnect();
       } catch {
@@ -59,8 +78,26 @@ export function useMicrophoneSession() {
       }
       workletNodeRef.current = null;
     }
+    if (scriptNodeRef.current) {
+      try {
+        scriptNodeRef.current.onaudioprocess = null;
+        scriptNodeRef.current.disconnect();
+      } catch {
+        // Ignore teardown errors
+      }
+      scriptNodeRef.current = null;
+    }
+    if (sourceNodeRef.current) {
+      try {
+        sourceNodeRef.current.disconnect();
+      } catch {
+        // Ignore teardown errors
+      }
+      sourceNodeRef.current = null;
+    }
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
+        track.onended = null;
         track.stop();
       }
       streamRef.current = null;
@@ -84,79 +121,159 @@ export function useMicrophoneSession() {
     };
   }, [teardownMic]);
 
+  const handleIncomingSamples = useCallback((rawSamples: Float32Array) => {
+    const resampler = resamplerRef.current;
+    if (!resampler || rawSamples.length === 0) return;
+
+    const resampled = resampler.process(rawSamples);
+    if (resampled.length === 0) return;
+
+    const listener = sampleListenerRef.current;
+    if (!listener) return;
+
+    let sumSq = 0;
+    for (let i = 0; i < resampled.length; i += 1) {
+      const s = resampled[i] ?? 0;
+      sumSq += s * s;
+    }
+    setLiveRms(Math.sqrt(sumSq / resampled.length));
+    listener(resampled);
+  }, []);
+
   const ensureMicConnected = useCallback(async (): Promise<MicDiagnostic | null> => {
     const supportErr = checkBrowserAudioSupport();
     if (supportErr) return supportErr;
 
-    if (audioCtxRef.current && streamRef.current && workletNodeRef.current) {
-      if (audioCtxRef.current.state === 'suspended') {
-        await audioCtxRef.current.resume();
+    const hasCaptureNode = workletNodeRef.current !== null || scriptNodeRef.current !== null;
+    if (
+      audioCtxRef.current &&
+      audioCtxRef.current.state !== 'closed' &&
+      isTrackLive(streamRef.current) &&
+      hasCaptureNode
+    ) {
+      try {
+        if (audioCtxRef.current.state === 'suspended') {
+          await audioCtxRef.current.resume();
+        }
+        setMicReady(true);
+        return null;
+      } catch {
+        teardownMic();
       }
-      setMicReady(true);
-      return null;
+    } else if (streamRef.current || audioCtxRef.current) {
+      teardownMic();
     }
 
+    // 1. Obtain microphone stream with relaxed fallback if strict constraints fail
+    let stream: MediaStream;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
-      });
-      streamRef.current = stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: false,
+            autoGainControl: false,
+          },
+        });
+      } catch (firstErr) {
+        const errName =
+          firstErr instanceof DOMException
+            ? firstErr.name
+            : typeof firstErr === 'object' && firstErr !== null && 'name' in firstErr
+              ? String((firstErr as { name: unknown }).name)
+              : '';
+        if (errName === 'OverconstrainedError' || errName === 'TypeError') {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } else {
+          throw firstErr;
+        }
+      }
+    } catch (err) {
+      teardownMic();
+      return diagnoseGetUserMediaError(err);
+    }
 
-      const ctx = new AudioContext();
+    streamRef.current = stream;
+    for (const track of stream.getAudioTracks()) {
+      track.onended = () => {
+        teardownMic();
+      };
+    }
+
+    // 2. Build local AudioContext capture graph (AudioWorklet primary, ScriptProcessor fallback)
+    try {
+      const AudioCtxCtor = getAudioContextConstructor();
+      const ctx = new AudioCtxCtor();
       audioCtxRef.current = ctx;
       if (ctx.state === 'suspended') {
         await ctx.resume();
       }
 
-      const workletUrl = createAudioCaptureWorkletUrl();
-      workletUrlRef.current = workletUrl;
-      await ctx.audioWorklet.addModule(workletUrl);
-
       const source = ctx.createMediaStreamSource(stream);
-      const node = new AudioWorkletNode(ctx, 'parlons-audio-capture');
-      workletNodeRef.current = node;
+      sourceNodeRef.current = source;
 
       const resampler = new PolyphaseFirResampler(ctx.sampleRate, 16000);
       resamplerRef.current = resampler;
 
-      node.port.onmessage = (event: MessageEvent<{ samples?: Float32Array }>) => {
-        const rawSamples = event.data?.samples;
-        if (!rawSamples || rawSamples.length === 0) return;
-
-        const resampled = resampler.process(rawSamples);
-        if (resampled.length === 0) return;
-
-        // Compute quick RMS for UI meter when active listener is attached
-        if (sampleListenerRef.current) {
-          let sumSq = 0;
-          for (let i = 0; i < resampled.length; i += 1) {
-            const s = resampled[i] ?? 0;
-            sumSq += s * s;
-          }
-          setLiveRms(Math.sqrt(sumSq / resampled.length));
-          sampleListenerRef.current(resampled);
-        }
-      };
-
-      // Keep worklet graph alive without playing mic back to speakers (mute gain = 0)
       const silentGain = ctx.createGain();
       silentGain.gain.value = 0;
-      source.connect(node);
-      node.connect(silentGain);
-      silentGain.connect(ctx.destination);
+
+      let workletReady = false;
+      if (typeof AudioWorkletNode !== 'undefined' && ctx.audioWorklet) {
+        try {
+          const workletUrl = createAudioCaptureWorkletUrl();
+          workletUrlRef.current = workletUrl;
+          await ctx.audioWorklet.addModule(workletUrl);
+
+          const node = new AudioWorkletNode(ctx, 'parlons-audio-capture');
+          workletNodeRef.current = node;
+          node.port.onmessage = (event: MessageEvent<{ samples?: Float32Array }>) => {
+            const rawSamples = event.data?.samples;
+            if (rawSamples) {
+              handleIncomingSamples(rawSamples);
+            }
+          };
+
+          source.connect(node);
+          node.connect(silentGain);
+          silentGain.connect(ctx.destination);
+          workletReady = true;
+        } catch {
+          // Worklet blob URL blocked by CSP or unsupported in iframe — use ScriptProcessor fallback
+          if (workletUrlRef.current) {
+            URL.revokeObjectURL(workletUrlRef.current);
+            workletUrlRef.current = null;
+          }
+          workletNodeRef.current = null;
+        }
+      }
+
+      if (!workletReady) {
+        const processor = ctx.createScriptProcessor(4096, 1, 1);
+        scriptNodeRef.current = processor;
+        processor.onaudioprocess = (event: AudioProcessingEvent) => {
+          const channel = event.inputBuffer.getChannelData(0);
+          if (channel && channel.length > 0) {
+            handleIncomingSamples(new Float32Array(channel));
+          }
+        };
+        source.connect(processor);
+        processor.connect(silentGain);
+        silentGain.connect(ctx.destination);
+      }
+
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
 
       setMicReady(true);
       return null;
     } catch (err) {
       teardownMic();
-      return diagnoseGetUserMediaError(err);
+      return diagnoseAudioPipelineError(err);
     }
-  }, [teardownMic]);
+  }, [handleIncomingSamples, teardownMic]);
 
   const measureNoiseFloor = useCallback(async (durationMs = 1500): Promise<number> => {
     const buffers: Float32Array[] = [];
