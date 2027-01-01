@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  ChevronDown,
   Combine,
   Pause,
   Play,
@@ -29,6 +30,9 @@ import {
   type PlaybackSpeed,
 } from '../shared/shadowingTypes.ts';
 import { WaveformCanvas } from './WaveformCanvas.tsx';
+import { Button } from './ui/Button.tsx';
+import { InlineMessage } from './ui/InlineMessage.tsx';
+import { SegmentedControl, type SegmentedOption } from './ui/SegmentedControl.tsx';
 
 interface SegmentationEditorProps {
   lesson: Lesson;
@@ -37,6 +41,12 @@ interface SegmentationEditorProps {
   onOpenPractice: (updated: Lesson) => Promise<void>;
   onBack: () => void;
 }
+
+const ZOOM_OPTIONS: ReadonlyArray<SegmentedOption<number>> = [1, 2, 4, 8].map((z) => ({
+  value: z,
+  label: `${z}×`,
+  ariaLabel: `Zoom ${z} fois`,
+}));
 
 export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
   lesson,
@@ -111,6 +121,16 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
   );
 
   const fullTranscript = useMemo(() => buildTranscriptFromSegments(segments), [segments]);
+
+  const speedOptions = useMemo<ReadonlyArray<SegmentedOption<PlaybackSpeed>>>(
+    () =>
+      PLAYBACK_SPEEDS.map((spd) => ({
+        value: spd,
+        label: `${spd}×`,
+        ariaLabel: `Vitesse ${spd} fois`,
+      })),
+    [],
+  );
 
   const stopPlayback = () => {
     if (rafRef.current !== null) {
@@ -308,30 +328,29 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
   };
 
   return (
-    <section className="mx-auto max-w-[1280px] px-6 py-8">
+    <section className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 sm:py-8">
       {audioUrl && <audio ref={audioRef} src={audioUrl} preload="auto" className="hidden" />}
 
       {/* Barre supérieure de l'éditeur */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-[#E4E4E7] pb-5">
-        <div className="min-w-0 flex-1 space-y-2">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#52525B] hover:text-[#18181B] transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
+      <div className="mb-5 flex flex-col gap-4 border-b border-outline-variant pb-5 lg:flex-row lg:items-end lg:justify-between">
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <Button variant="ghost" size="sm" onClick={onBack} className="-ml-3 px-3">
+            <ArrowLeft />
             <span>Bibliothèque</span>
-          </button>
+          </Button>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <label htmlFor="editor-lesson-title" className="sr-only">
+              Titre de la leçon
+            </label>
             <input
+              id="editor-lesson-title"
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              aria-label="Titre de la leçon"
-              className="w-full max-w-lg rounded-lg border border-transparent bg-transparent px-1 py-0.5 font-serif text-2xl font-semibold text-[#18181B] hover:border-[#E4E4E7] focus:border-[#1D4ED8] focus:bg-[#FFFFFF] focus:outline-none"
+              className="-mx-2 w-full max-w-lg rounded-md border border-transparent bg-transparent px-2 py-1 font-brand text-headline-md text-on-surface transition-colors hover:border-outline-variant focus:border-primary focus:bg-surface-container-lowest sm:text-headline-lg"
             />
-            <span className="font-mono text-xs text-[#52525B] tabular-nums">
+            <span className="font-mono text-label-md text-on-surface-variant tabular-nums">
               {formatDuration(lesson.durationMs)} · {segments.length}{' '}
               {segments.length > 1 ? 'phrases' : 'phrase'}
             </span>
@@ -339,121 +358,102 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
+          <Button
+            variant="outlined"
+            size="sm"
             disabled={saving}
             onClick={() => void handleSave(false)}
-            className="rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] px-3.5 py-2 text-xs font-medium text-[#18181B] whitespace-nowrap hover:bg-[#F4F4F5] disabled:opacity-60 transition-colors cursor-pointer"
           >
             Enregistrer brouillon
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="tonal"
+            size="sm"
             disabled={saving || !validation.valid}
             onClick={() => void handleSave(true, false)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#1D4ED8] bg-[#FFFFFF] px-3.5 py-2 text-xs font-medium text-[#1D4ED8] whitespace-nowrap hover:bg-[#EFF6FF] disabled:opacity-50 transition-colors cursor-pointer"
           >
-            <Save className="h-3.5 w-3.5" />
+            <Save />
             <span>Valider</span>
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="filled"
+            size="sm"
             disabled={saving || !validation.valid}
             onClick={() => void handleSave(true, true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-medium text-white whitespace-nowrap hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:bg-[#93C5FD] transition-colors cursor-pointer"
           >
-            <Play className="h-3.5 w-3.5" />
+            <Play />
             <span>Pratiquer</span>
-          </button>
+          </Button>
         </div>
       </div>
 
       {/* Notices & erreurs globales */}
       {notice && (
-        <div
-          role="status"
-          className={`mb-4 rounded-lg border px-4 py-2.5 text-xs font-medium ${
-            notice.type === 'ok'
-              ? 'border-[#047857]/30 bg-[#ECFDF5] text-[#065F46]'
-              : 'border-[#BE123C]/30 bg-[#FFF1F2] text-[#9F1239]'
-          }`}
+        <InlineMessage
+          tone={notice.type === 'ok' ? 'success' : 'error'}
+          icon={notice.type === 'ok' ? <CheckCircle2 /> : <AlertTriangle />}
+          className="mb-4"
         >
           {notice.text}
-        </div>
+        </InlineMessage>
       )}
 
       {!audioBlob && (
-        <div className="mb-4 flex items-center gap-2 rounded-lg border border-[#BE123C]/30 bg-[#FFF1F2] px-4 py-3 text-xs text-[#9F1239]">
-          <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span>Fichier MP3 local introuvable pour cette leçon.</span>
-        </div>
+        <InlineMessage tone="error" icon={<AlertTriangle />} className="mb-4">
+          Fichier MP3 local introuvable pour cette leçon.
+        </InlineMessage>
       )}
 
       {validation.globalErrors.length > 0 && (
-        <div className="mb-4 space-y-1 rounded-lg border border-[#BE123C]/30 bg-[#FFF1F2] px-4 py-3 text-xs text-[#9F1239]">
-          {validation.globalErrors.map((err, i) => (
-            <p key={i} className="flex items-center gap-1.5">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              <span>{err}</span>
-            </p>
-          ))}
-        </div>
+        <InlineMessage tone="error" icon={<AlertTriangle />} className="mb-4">
+          <div className="space-y-1">
+            {validation.globalErrors.map((err, i) => (
+              <p key={i}>{err}</p>
+            ))}
+          </div>
+        </InlineMessage>
       )}
 
       {/* Zone audio & forme d'onde interactive */}
-      <div className="mb-6 rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="mb-5 space-y-4 rounded-xl border border-outline-variant bg-surface-container-lowest p-4 sm:mb-6 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="flex items-center gap-3">
             <button
               type="button"
               disabled={!audioUrl}
               onClick={() => void handleTogglePlay()}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#1D4ED8] text-white hover:bg-[#1E40AF] disabled:opacity-50 transition-colors cursor-pointer"
+              className="state-layer inline-flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-primary text-on-primary shadow-e1 disabled:pointer-events-none disabled:opacity-40"
               aria-label={isPlaying ? 'Mettre en pause' : 'Lire l’audio complet'}
             >
-              {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 ml-0.5" />}
+              {isPlaying ? <Pause className="h-5 w-5" /> : <Play className="ml-0.5 h-5 w-5" />}
             </button>
 
-            <div className="font-mono text-sm text-[#18181B] tabular-nums">
+            <div className="font-mono text-title-sm text-on-surface tabular-nums">
               {formatTimestamp(currentTimeMs)}{' '}
-              <span className="text-[#52525B]">/ {formatTimestamp(lesson.durationMs)}</span>
+              <span className="font-normal text-on-surface-variant">
+                / {formatTimestamp(lesson.durationMs)}
+              </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-xs">
-            <div className="flex items-center gap-1 rounded-lg bg-[#F4F4F5] p-1">
-              {PLAYBACK_SPEEDS.map((spd) => (
-                <button
-                  key={spd}
-                  type="button"
-                  onClick={() => setPlaybackSpeed(spd)}
-                  className={`rounded-md px-2 py-1 font-mono tabular-nums transition-colors cursor-pointer ${
-                    playbackSpeed === spd
-                      ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs'
-                      : 'text-[#52525B] hover:text-[#18181B]'
-                  }`}
-                >
-                  {spd}×
-                </button>
-              ))}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="flex items-center gap-2">
+              <span className="text-label-md text-on-surface-variant">Vitesse</span>
+              <SegmentedControl
+                label="Vitesse de lecture"
+                value={playbackSpeed}
+                options={speedOptions}
+                onChange={setPlaybackSpeed}
+              />
             </div>
-
-            <div className="flex items-center gap-1 rounded-lg bg-[#F4F4F5] p-1">
-              <span className="px-1.5 text-[#52525B]">Zoom</span>
-              {[1, 2, 4, 8].map((z) => (
-                <button
-                  key={z}
-                  type="button"
-                  onClick={() => setZoom(z)}
-                  className={`rounded-md px-2 py-1 font-mono tabular-nums transition-colors cursor-pointer ${
-                    zoom === z
-                      ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs'
-                      : 'text-[#52525B] hover:text-[#18181B]'
-                  }`}
-                >
-                  {z}×
-                </button>
-              ))}
+            <div className="flex items-center gap-2">
+              <span className="text-label-md text-on-surface-variant">Zoom</span>
+              <SegmentedControl
+                label="Zoom de la forme d’onde"
+                value={zoom}
+                options={ZOOM_OPTIONS}
+                onChange={setZoom}
+              />
             </div>
           </div>
         </div>
@@ -471,22 +471,23 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
           onUpdateSegmentBounds={updateSegmentBounds}
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#52525B]">
-          <span>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-body-sm text-on-surface-variant">
+          <span className="max-w-2xl">
             Cliquez sur la forme d’onde pour déplacer le curseur. Glissez les bords verticaux pour
             ajuster le début et la fin d’une phrase.
           </span>
-          <span className="inline-flex items-center gap-1.5 font-medium">
+          <span className="inline-flex items-center gap-1.5 text-label-md font-medium">
             {validation.valid ? (
               <>
-                <CheckCircle2 className="h-3.5 w-3.5 text-[#047857]" />
-                <span className="text-[#047857]">Segmentation valide</span>
+                <CheckCircle2 className="h-4 w-4 text-success" aria-hidden="true" />
+                <span className="text-success">Segmentation valide</span>
               </>
             ) : (
               <>
-                <AlertTriangle className="h-3.5 w-3.5 text-[#BE123C]" />
-                <span className="text-[#BE123C]">
-                  {invalidIds.size} {invalidIds.size > 1 ? 'segments à corriger' : 'segment à corriger'}
+                <AlertTriangle className="h-4 w-4 text-error" aria-hidden="true" />
+                <span className="text-error">
+                  {invalidIds.size}{' '}
+                  {invalidIds.size > 1 ? 'segments à corriger' : 'segment à corriger'}
                 </span>
               </>
             )}
@@ -495,19 +496,30 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
       </div>
 
       {/* Aperçu repliable de la transcription complète */}
-      <div className="mb-6 rounded-lg border border-[#E4E4E7] bg-[#FFFFFF]">
+      <div className="mb-5 overflow-hidden rounded-xl border border-outline-variant bg-surface-container-lowest sm:mb-6">
         <button
           type="button"
+          aria-expanded={showFullTranscript}
+          aria-controls="full-transcript-panel"
           onClick={() => setShowFullTranscript((v) => !v)}
-          className="flex w-full items-center justify-between px-5 py-3 text-left text-xs font-medium text-[#18181B] hover:bg-[#FAF9F6] cursor-pointer"
+          className="state-layer flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left text-title-sm text-on-surface sm:px-5"
         >
           <span>Transcription complète (mise à jour selon les segments)</span>
-          <span className="text-[#1D4ED8]">
+          <span className="inline-flex shrink-0 items-center gap-1 text-label-md text-primary">
             {showFullTranscript ? 'Masquer' : 'Afficher'}
+            <ChevronDown
+              className={`h-4 w-4 transition-transform duration-200 ${
+                showFullTranscript ? 'rotate-180' : ''
+              }`}
+              aria-hidden="true"
+            />
           </span>
         </button>
         {showFullTranscript && (
-          <div className="border-t border-[#E4E4E7] px-5 py-4 font-serif text-base leading-relaxed text-[#18181B]">
+          <div
+            id="full-transcript-panel"
+            className="border-t border-outline-variant px-4 py-4 font-brand text-body-lg leading-relaxed text-on-surface sm:px-5"
+          >
             {fullTranscript || 'Aucun texte.'}
           </div>
         )}
@@ -518,26 +530,37 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
         {segments.map((seg, idx) => {
           const segErrors = validation.bySegmentId[seg.id] ?? [];
           const isSelected = selectedId === seg.id;
+          const cardStateClass =
+            segErrors.length > 0
+              ? 'border-error/60 bg-error-container/20'
+              : isSelected
+                ? 'border-primary bg-primary-container/20'
+                : 'border-outline-variant bg-surface-container-lowest hover:border-outline';
+
           return (
-            <div
+            <article
               key={seg.id}
               onClick={() => setSelectedId(seg.id)}
-              className={`rounded-lg border bg-[#FFFFFF] p-4 transition-colors ${
-                segErrors.length > 0
-                  ? 'border-[#BE123C]/60'
-                  : isSelected
-                    ? 'border-[#1D4ED8]'
-                    : 'border-[#E4E4E7] hover:border-[#D4D4D8]'
-              }`}
+              className={`rounded-lg border p-4 transition-colors duration-150 ${cardStateClass}`}
             >
-              <div className="flex flex-wrap items-start gap-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:gap-4">
                 {/* Index & bornes numériques */}
-                <div className="flex shrink-0 flex-col gap-2 sm:w-48">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs font-semibold text-[#18181B] tabular-nums">
+                <div className="flex w-full shrink-0 flex-col gap-2 sm:w-48">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedId(seg.id);
+                      }}
+                      className={`state-layer -ml-2 inline-flex h-8 shrink-0 cursor-pointer items-center rounded-full px-2 font-mono text-label-md font-semibold tabular-nums ${
+                        isSelected ? 'text-primary' : 'text-on-surface'
+                      }`}
+                    >
                       Phrase {idx + 1}
-                    </span>
-                    <span className="font-mono text-[11px] text-[#52525B] tabular-nums">
+                    </button>
+                    <span className="font-mono text-label-sm text-on-surface-variant tabular-nums">
                       {((seg.endMs - seg.startMs) / 1000).toFixed(1)} s
                     </span>
                   </div>
@@ -546,7 +569,7 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
                     <div>
                       <label
                         htmlFor={`start-${seg.id}`}
-                        className="block text-[11px] text-[#52525B]"
+                        className="block text-label-sm text-on-surface-variant"
                       >
                         Début (s)
                       </label>
@@ -563,13 +586,13 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
                             updateSegmentBounds(seg.id, val * 1000, seg.endMs);
                           }
                         }}
-                        className="mt-0.5 w-full rounded border border-[#E4E4E7] px-2 py-1 font-mono text-xs text-[#18181B] tabular-nums focus:border-[#1D4ED8] focus:outline-none"
+                        className="field mt-1 px-2 py-1 font-mono text-label-md tabular-nums"
                       />
                     </div>
                     <div>
                       <label
                         htmlFor={`end-${seg.id}`}
-                        className="block text-[11px] text-[#52525B]"
+                        className="block text-label-sm text-on-surface-variant"
                       >
                         Fin (s)
                       </label>
@@ -586,7 +609,7 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
                             updateSegmentBounds(seg.id, seg.startMs, val * 1000);
                           }
                         }}
-                        className="mt-0.5 w-full rounded border border-[#E4E4E7] px-2 py-1 font-mono text-xs text-[#18181B] tabular-nums focus:border-[#1D4ED8] focus:outline-none"
+                        className="field mt-1 px-2 py-1 font-mono text-label-md tabular-nums"
                       />
                     </div>
                   </div>
@@ -594,19 +617,22 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
 
                 {/* Texte de la phrase */}
                 <div className="min-w-0 flex-1 space-y-2">
+                  <label htmlFor={`text-${seg.id}`} className="sr-only">
+                    Texte de la phrase {idx + 1}
+                  </label>
                   <textarea
+                    id={`text-${seg.id}`}
                     rows={2}
                     value={seg.text}
-                    aria-label={`Texte de la phrase ${idx + 1}`}
                     onChange={(e) => updateSegmentText(seg.id, e.target.value)}
-                    className="w-full resize-y rounded-lg border border-[#E4E4E7] bg-[#FAF9F6] px-3 py-2 font-serif text-base leading-relaxed text-[#18181B] focus:border-[#1D4ED8] focus:bg-[#FFFFFF] focus:outline-none"
+                    className="field min-h-[4.5rem] resize-y font-brand text-body-lg leading-relaxed"
                   />
 
                   {segErrors.length > 0 && (
-                    <div className="space-y-0.5 text-xs text-[#BE123C]">
+                    <div className="space-y-0.5 text-body-sm text-error">
                       {segErrors.map((err, eIdx) => (
-                        <p key={eIdx} className="flex items-center gap-1.5">
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <p key={eIdx} className="flex items-start gap-1.5">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                           <span>{err}</span>
                         </p>
                       ))}
@@ -615,73 +641,72 @@ export const SegmentationEditor: React.FC<SegmentationEditorProps> = ({
 
                   {/* Actions sur le segment */}
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
+                    <Button
+                      variant="tonal"
+                      size="sm"
                       disabled={!audioUrl}
                       onClick={(e) => {
                         e.stopPropagation();
                         void handlePlaySegment(seg);
                       }}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#E4E4E7] bg-[#FFFFFF] px-2.5 py-1 text-xs font-medium text-[#18181B] hover:bg-[#F4F4F5] disabled:opacity-50 transition-colors cursor-pointer"
                     >
-                      <Play className="h-3 w-3" />
+                      <Play />
                       <span>Écouter</span>
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="px-2"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleSplit(seg);
                       }}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#E4E4E7] bg-[#FFFFFF] px-2.5 py-1 text-xs font-medium text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#18181B] transition-colors cursor-pointer"
                       title="Diviser au curseur de lecture ou au milieu"
                     >
-                      <Scissors className="h-3 w-3" />
+                      <Scissors />
                       <span>Diviser</span>
-                    </button>
+                    </Button>
                     {idx < segments.length - 1 && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="px-2"
                         onClick={(e) => {
                           e.stopPropagation();
                           handleMergeNext(seg.id);
                         }}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#E4E4E7] bg-[#FFFFFF] px-2.5 py-1 text-xs font-medium text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#18181B] transition-colors cursor-pointer"
                         title="Fusionner avec la phrase suivante"
                       >
-                        <Combine className="h-3 w-3" />
+                        <Combine />
                         <span>Fusionner</span>
-                      </button>
+                      </Button>
                     )}
-                    <button
-                      type="button"
+                    <Button
+                      variant="danger-text"
+                      size="sm"
+                      className="px-2"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleDelete(seg.id);
                       }}
                       aria-label={`Supprimer la phrase ${idx + 1}`}
-                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#52525B] hover:bg-[#FFF1F2] hover:text-[#BE123C] transition-colors cursor-pointer"
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 />
                       <span>Supprimer</span>
-                    </button>
+                    </Button>
                   </div>
                 </div>
               </div>
-            </div>
+            </article>
           );
         })}
       </div>
 
       <div className="mt-5 flex justify-center">
-        <button
-          type="button"
-          onClick={handleAddSegmentAtEnd}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] px-4 py-2 text-xs font-medium text-[#18181B] hover:bg-[#F4F4F5] transition-colors cursor-pointer"
-        >
-          <Plus className="h-3.5 w-3.5" />
+        <Button variant="outlined" onClick={handleAddSegmentAtEnd}>
+          <Plus />
           <span>Ajouter un segment en fin d’audio</span>
-        </button>
+        </Button>
       </div>
     </section>
   );

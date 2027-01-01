@@ -6,6 +6,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Edit3,
+  FileAudio,
   Loader2,
   Mic,
   MicOff,
@@ -38,6 +39,10 @@ import {
   type ShadowingPreferences,
 } from '../shared/shadowingTypes.ts';
 import { DEFAULT_VAD_THRESHOLDS } from '../shared/types.ts';
+import { Button } from './ui/Button.tsx';
+import { InlineMessage } from './ui/InlineMessage.tsx';
+import { LinearProgress } from './ui/LinearProgress.tsx';
+import { SegmentedControl, type SegmentedOption } from './ui/SegmentedControl.tsx';
 
 interface ShadowingStudioProps {
   lesson: Lesson;
@@ -65,6 +70,12 @@ function getInitialSegmentIndex(lesson: Lesson): number {
     (s) => lesson.segmentStates[s.id] !== 'practiced',
   );
   return firstPending >= 0 ? firstPending : 0;
+}
+
+function getEvaluationTone(status: ShadowingEvaluationResult['status']): string {
+  if (status === 'matched') return 'text-success';
+  if (status === 'partial') return 'text-warning';
+  return 'text-error';
 }
 
 export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
@@ -111,6 +122,16 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
 
   const currentSegment = lesson.segments[currentIndex];
   const progress = useMemo(() => computeLessonProgress(lesson), [lesson]);
+
+  const speedOptions = useMemo<ReadonlyArray<SegmentedOption<PlaybackSpeed>>>(
+    () =>
+      PLAYBACK_SPEEDS.map((spd: PlaybackSpeed) => ({
+        value: spd,
+        label: `${spd}×`,
+        ariaLabel: `Vitesse ${spd} fois`,
+      })),
+    [],
+  );
 
   useEffect(() => {
     if (!audioBlob) {
@@ -341,40 +362,38 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
 
   if (!currentSegment) {
     return (
-      <section className="mx-auto max-w-[780px] px-6 py-12 text-center">
-        <p className="font-serif text-xl font-semibold text-[#18181B]">
+      <section className="mx-auto flex max-w-[780px] flex-col items-center px-4 py-14 text-center sm:px-6">
+        <span className="flex h-16 w-16 items-center justify-center rounded-full bg-primary-container text-on-primary-container">
+          <FileAudio className="h-7 w-7" />
+        </span>
+        <p className="mt-5 font-brand text-headline-sm text-on-surface">
           Cette leçon ne contient aucune phrase exploitable.
         </p>
-        <button
-          type="button"
-          onClick={onOpenEditor}
-          className="mt-4 rounded-lg bg-[#1D4ED8] px-4 py-2 text-sm font-medium text-white hover:bg-[#1E40AF] cursor-pointer"
-        >
+        <Button variant="filled" className="mt-5" onClick={onOpenEditor}>
           Ouvrir l’éditeur de segmentation
-        </button>
+        </Button>
       </section>
     );
   }
 
   const segState = lesson.segmentStates[currentSegment.id] === 'practiced';
+  const evaluationTone = evaluation ? getEvaluationTone(evaluation.status) : '';
 
   return (
-    <section className="mx-auto max-w-[1320px] px-6 py-8">
+    <section className="mx-auto max-w-[1320px] px-4 py-6 sm:px-6 sm:py-8">
       {audioUrl && <audio ref={audioRef} src={audioUrl} preload="auto" className="hidden" />}
 
       {/* En-tête de session */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-[#E4E4E7] pb-5">
-        <div>
-          <button
-            type="button"
-            onClick={onBack}
-            className="mb-1 inline-flex items-center gap-1.5 text-xs font-medium text-[#52525B] hover:text-[#18181B] cursor-pointer"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-4 border-b border-outline-variant pb-5 sm:mb-6">
+        <div className="min-w-0">
+          <Button variant="ghost" size="sm" onClick={onBack} className="-ml-3 mb-0.5 px-3">
+            <ArrowLeft />
             <span>Bibliothèque</span>
-          </button>
-          <h1 className="font-serif text-2xl font-semibold text-[#18181B]">{lesson.title}</h1>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#52525B]">
+          </Button>
+          <h1 className="font-brand text-headline-md text-on-surface sm:text-headline-lg">
+            {lesson.title}
+          </h1>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-body-sm text-on-surface-variant">
             <span>Français</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums">
@@ -383,45 +402,38 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenEditor}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] px-3.5 py-2 text-xs font-medium text-[#18181B] whitespace-nowrap hover:bg-[#F4F4F5] transition-colors cursor-pointer"
-        >
-          <Edit3 className="h-3.5 w-3.5" />
+        <Button variant="outlined" size="sm" onClick={onOpenEditor}>
+          <Edit3 />
           <span>Modifier la segmentation</span>
-        </button>
+        </Button>
       </div>
 
       {/* Leçon terminée */}
       {progress.status === 'completed' && (
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#047857]/30 bg-[#ECFDF5] px-5 py-3.5 text-xs text-[#065F46]">
-          <span className="inline-flex items-center gap-2 font-medium">
-            <CheckCircle2 className="h-4 w-4 text-[#047857]" />
-            <span>
-              Leçon terminée ! Vous pouvez réécouter et répéter librement n’importe quelle phrase.
-            </span>
+        <InlineMessage tone="success" icon={<CheckCircle2 />} className="mb-5 sm:mb-6">
+          <span className="font-medium">
+            Leçon terminée ! Vous pouvez réécouter et répéter librement n’importe quelle phrase.
           </span>
-        </div>
+        </InlineMessage>
       )}
 
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-8">
         {/* Scène de shadowing (gauche) */}
-        <div className="space-y-6 lg:col-span-8">
-          <div className="rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] p-6 sm:p-8 space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[#52525B]">
+        <div className="space-y-5 lg:col-span-8 lg:space-y-6">
+          <div className="space-y-5 rounded-xl border border-outline-variant bg-surface-container-lowest p-4 sm:space-y-6 sm:p-6 lg:p-8">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-label-md text-on-surface-variant">
               <span className="font-mono tabular-nums">
                 Phrase {currentIndex + 1} sur {lesson.segments.length} ·{' '}
                 {formatTimestamp(currentSegment.startMs)} → {formatTimestamp(currentSegment.endMs)}
               </span>
               <span
-                className={`inline-flex items-center gap-1 font-medium ${
-                  segState ? 'text-[#047857]' : 'text-[#52525B]'
+                className={`inline-flex items-center gap-1.5 font-medium ${
+                  segState ? 'text-success' : 'text-on-surface-variant'
                 }`}
               >
                 {segState ? (
                   <>
-                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                     <span>Pratiquée</span>
                   </>
                 ) : (
@@ -431,8 +443,8 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
             </div>
 
             {/* Phrase cible */}
-            <div className="rounded-lg border border-[#E4E4E7] bg-[#FAF9F6] px-6 py-6">
-              <p className="font-serif text-2xl sm:text-3xl leading-relaxed text-[#18181B]">
+            <div className="rounded-lg border border-outline-variant bg-surface-container-low px-5 py-6 sm:px-7 sm:py-8">
+              <p className="font-brand text-phrase text-pretty text-on-surface sm:text-phrase-lg">
                 {currentSegment.text}
               </p>
             </div>
@@ -440,87 +452,73 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
             {/* Contrôles d'écoute de la phrase originale */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
+                <Button
+                  variant="tonal"
                   disabled={!audioUrl}
                   onClick={handleTogglePlayModel}
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#18181B] px-4 py-2.5 text-xs font-medium text-white whitespace-nowrap hover:bg-[#27272A] disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   {isPlayingModel ? (
                     <>
-                      <Pause className="h-3.5 w-3.5" />
+                      <Pause />
                       <span>Pause</span>
                     </>
                   ) : (
                     <>
-                      <Play className="h-3.5 w-3.5" />
+                      <Play />
                       <span>Écouter l’original</span>
                     </>
                   )}
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="outlined-neutral"
                   disabled={!audioUrl}
                   onClick={() => void playSegment()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] px-3 py-2.5 text-xs font-medium text-[#18181B] whitespace-nowrap hover:bg-[#F4F4F5] transition-colors cursor-pointer"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
+                  <RotateCcw />
                   <span>Répéter</span>
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant={loopEnabled ? 'tonal' : 'outlined-neutral'}
                   aria-pressed={loopEnabled}
                   onClick={() => setLoopEnabled((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                    loopEnabled
-                      ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
-                      : 'border-[#E4E4E7] bg-[#FFFFFF] text-[#52525B] hover:text-[#18181B]'
-                  }`}
                 >
-                  <Repeat className="h-3.5 w-3.5" />
+                  <Repeat />
                   <span>Boucle</span>
-                </button>
+                </Button>
               </div>
 
-              <div className="flex items-center gap-1 rounded-lg bg-[#F4F4F5] p-1">
-                {PLAYBACK_SPEEDS.map((spd: PlaybackSpeed) => (
-                  <button
-                    key={spd}
-                    type="button"
-                    onClick={() => onUpdatePreferences({ playbackSpeed: spd })}
-                    className={`rounded-md px-2 py-1 font-mono text-xs tabular-nums transition-colors cursor-pointer ${
-                      preferences.playbackSpeed === spd
-                        ? 'bg-[#FFFFFF] text-[#18181B] shadow-xs'
-                        : 'text-[#52525B] hover:text-[#18181B]'
-                    }`}
-                  >
-                    {spd}×
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                label="Vitesse de lecture"
+                value={preferences.playbackSpeed}
+                options={speedOptions}
+                onChange={(spd) => onUpdatePreferences({ playbackSpeed: spd })}
+              />
             </div>
 
             {/* Capture micro locale & évaluation Whisper */}
-            <div className="border-t border-[#E4E4E7] pt-5 space-y-4">
+            <div className="space-y-4 border-t border-outline-variant pt-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-xs text-[#52525B]">
+                <div className="flex items-center gap-2 text-body-sm text-on-surface-variant">
                   {isRecording ? (
                     <>
-                      <Mic className="h-4 w-4 text-[#1D4ED8]" />
-                      <span className="font-medium text-[#1D4ED8]">
+                      <Mic className="h-4 w-4 text-primary" aria-hidden="true" />
+                      <span className="font-medium text-primary">
                         Enregistrement local actif (en mémoire vive uniquement)
                       </span>
                     </>
                   ) : isEvaluating ? (
                     <>
-                      <Loader2 className="h-4 w-4 animate-spin text-[#1D4ED8]" />
-                      <span className="font-medium text-[#1D4ED8]">
+                      <Loader2
+                        className="h-4 w-4 animate-spin text-primary"
+                        aria-hidden="true"
+                      />
+                      <span className="font-medium text-primary">
                         Analyse locale avec Whisper Base…
                       </span>
                     </>
                   ) : (
                     <>
-                      <MicOff className="h-4 w-4 text-[#71717A]" />
+                      <MicOff className="h-4 w-4 text-on-surface-variant" aria-hidden="true" />
                       <span>Votre voix n’est jamais envoyée ni conservée après évaluation.</span>
                     </>
                   )}
@@ -528,73 +526,73 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
 
                 <div className="flex items-center gap-2">
                   {!isRecording ? (
-                    <button
-                      type="button"
+                    <Button
+                      variant="filled"
+                      className="px-5"
                       disabled={isEvaluating}
                       onClick={() => void handleStartRecording()}
-                      className="inline-flex items-center gap-2 rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-xs font-medium text-white whitespace-nowrap hover:bg-[#1E40AF] disabled:opacity-60 transition-colors cursor-pointer"
                     >
-                      <Mic className="h-3.5 w-3.5" />
+                      <Mic />
                       <span>{evaluation ? 'Réessayer' : 'Enregistrer ma voix'}</span>
-                    </button>
+                    </Button>
                   ) : (
-                    <button
-                      type="button"
+                    <Button
+                      variant="danger"
+                      className="px-5"
                       onClick={() => void handleStopAndEvaluate()}
-                      className="inline-flex items-center gap-2 rounded-lg bg-[#BE123C] px-4 py-2.5 text-xs font-medium text-white whitespace-nowrap hover:bg-[#9F1239] transition-colors cursor-pointer"
                     >
-                      <Square className="h-3 w-3 fill-current" />
+                      <Square className="fill-current" />
                       <span>Arrêter et évaluer</span>
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
 
               {/* Niveau sonore */}
-              <div className="space-y-1">
-                <div className="h-2 w-full overflow-hidden rounded-full bg-[#E4E4E7]">
+              <div className="space-y-1.5">
+                <div
+                  className="h-2 w-full overflow-hidden rounded-full bg-surface-container-highest"
+                  aria-hidden="true"
+                >
                   <div
-                    className={`h-full transition-all duration-75 ${
-                      isRecording ? 'bg-[#1D4ED8]' : 'bg-[#D4D4D8]'
+                    className={`h-full rounded-full transition-all duration-75 ${
+                      isRecording ? 'bg-primary' : 'bg-transparent'
                     }`}
                     style={{ width: `${isRecording ? rmsPercent : 0}%` }}
                   />
                 </div>
                 {isRecording && (
-                  <p className="font-mono text-[11px] text-[#52525B] tabular-nums">
+                  <p className="font-mono text-label-sm text-on-surface-variant tabular-nums">
                     Parole détectée : {(recordingVoicedMs / 1000).toFixed(1)} s
                   </p>
                 )}
               </div>
 
               {micError && (
-                <div className="flex items-start gap-2 rounded-lg border border-[#BE123C]/30 bg-[#FFF1F2] p-3 text-xs text-[#9F1239]">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#BE123C]" />
-                  <div>
-                    <p className="font-semibold">{micError.title}</p>
-                    <p className="mt-0.5">{micError.message}</p>
-                  </div>
-                </div>
+                <InlineMessage tone="error" icon={<AlertTriangle />}>
+                  <p className="font-semibold">{micError.title}</p>
+                  <p className="mt-0.5">{micError.message}</p>
+                </InlineMessage>
               )}
 
               {/* Résultat détaillé 5 états */}
               {evaluation && (
-                <div className="rounded-lg border border-[#E4E4E7] bg-[#FAF9F6] p-5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="space-y-3 rounded-lg border border-outline-variant bg-surface-container-low p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span
-                      className={`inline-flex items-center gap-1.5 font-semibold ${
-                        evaluation.status === 'matched'
-                          ? 'text-[#047857]'
-                          : evaluation.status === 'partial'
-                            ? 'text-[#B45309]'
-                            : 'text-[#BE123C]'
-                      }`}
+                      className={`inline-flex items-center gap-1.5 text-title-sm ${evaluationTone}`}
                     >
-                      {evaluation.status === 'matched' && <CheckCircle2 className="h-4 w-4" />}
-                      {evaluation.status === 'partial' && <AlertCircle className="h-4 w-4" />}
+                      {evaluation.status === 'matched' && (
+                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      {evaluation.status === 'partial' && (
+                        <AlertCircle className="h-4 w-4" aria-hidden="true" />
+                      )}
                       {(evaluation.status === 'mismatch' ||
                         evaluation.status === 'no_speech' ||
-                        evaluation.status === 'error') && <XCircle className="h-4 w-4" />}
+                        evaluation.status === 'error') && (
+                        <XCircle className="h-4 w-4" aria-hidden="true" />
+                      )}
                       <span>
                         {evaluation.status === 'matched' && 'Correspondance suffisante'}
                         {evaluation.status === 'partial' && 'Correspondance partielle'}
@@ -605,7 +603,7 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
                     </span>
 
                     {evaluation.matchRatio !== null && (
-                      <span className="font-mono text-[#52525B] tabular-nums">
+                      <span className="font-mono text-label-md text-on-surface-variant tabular-nums">
                         {Math.round(evaluation.matchRatio * 100)} % (seuil{' '}
                         {Math.round(evaluation.threshold * 100)} %)
                       </span>
@@ -613,13 +611,13 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
                   </div>
 
                   {evaluation.status === 'error' && evaluation.errorMessage && (
-                    <p className="text-xs text-[#9F1239]">
+                    <p className="text-body-sm text-error">
                       {evaluation.errorMessage} Cet essai n’est pas comptabilisé comme réussi.
                     </p>
                   )}
 
                   {evaluation.wordEval && evaluation.wordEval.words.length > 0 && (
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1.5 font-serif text-lg leading-relaxed">
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1.5 font-brand text-title-lg leading-relaxed">
                       {evaluation.wordEval.words.map((w, idx) => (
                         <span
                           key={`${w.normalized}-${idx}`}
@@ -632,13 +630,13 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
                           }
                           className={
                             w.status === 'matched'
-                              ? 'text-[#047857]'
-                              : 'text-[#BE123C] underline decoration-[#BE123C] decoration-dashed underline-offset-4'
+                              ? 'text-success'
+                              : 'text-error underline decoration-error decoration-dashed underline-offset-4'
                           }
                         >
                           {w.display}
                           {w.status === 'substituted' && w.heard && (
-                            <span className="ml-0.5 font-sans text-[11px] text-[#71717A] no-underline">
+                            <span className="ml-0.5 font-sans text-label-sm text-on-surface-variant no-underline">
                               ({w.heard})
                             </span>
                           )}
@@ -648,9 +646,9 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
                   )}
 
                   {evaluation.status !== 'error' && (
-                    <p className="text-xs text-[#52525B]">
+                    <p className="text-body-sm text-on-surface-variant">
                       Entendu :{' '}
-                      <span className="text-[#18181B]">
+                      <span className="text-on-surface">
                         {evaluation.transcript
                           ? `« ${evaluation.transcript} »`
                           : '(aucun mot détecté)'}
@@ -658,7 +656,7 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
                     </p>
                   )}
 
-                  <p className="border-t border-[#E4E4E7] pt-2.5 text-[11px] leading-relaxed text-[#52525B]">
+                  <p className="border-t border-outline-variant pt-2.5 text-label-sm leading-relaxed text-on-surface-variant">
                     Note : Whisper vérifie la correspondance textuelle des mots reconnus. Un score
                     élevé ne garantit pas à lui seul la justesse phonétique de l’accent ou de
                     l’intonation.
@@ -668,36 +666,33 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
             </div>
 
             {/* Navigation libre entre phrases */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E4E4E7] pt-4">
-              <button
-                type="button"
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant pt-4">
+              <Button
+                variant="outlined-neutral"
                 disabled={currentIndex === 0}
                 onClick={() => handleJump(currentIndex - 1)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] px-3.5 py-2 text-xs font-medium text-[#18181B] hover:bg-[#F4F4F5] disabled:opacity-40 transition-colors cursor-pointer"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
+                <ArrowLeft />
                 <span>Précédente</span>
-              </button>
+              </Button>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {!segState && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
                     onClick={() => void handleMarkManualPracticed()}
-                    className="rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] px-3.5 py-2 text-xs font-medium text-[#52525B] hover:text-[#18181B] transition-colors cursor-pointer"
                   >
                     Marquer pratiquée
-                  </button>
+                  </Button>
                 )}
-                <button
-                  type="button"
+                <Button
+                  variant="filled"
                   disabled={currentIndex >= lesson.segments.length - 1}
                   onClick={() => handleJump(currentIndex + 1)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#27272A] disabled:opacity-40 transition-colors cursor-pointer"
                 >
                   <span>Suivante</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
+                  <ArrowRight />
+                </Button>
               </div>
             </div>
           </div>
@@ -705,15 +700,15 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
 
         {/* Panneau latéral : progression, Whisper & liste des phrases */}
         <aside className="space-y-5 lg:col-span-4 lg:self-start">
-          <div className="rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] p-5 space-y-4">
-            <h2 className="text-sm font-semibold text-[#18181B]">Réglages locaux</h2>
+          <div className="space-y-4 rounded-xl border border-outline-variant bg-surface-container-lowest p-5">
+            <h2 className="text-title-sm text-on-surface">Réglages locaux</h2>
 
             <div>
-              <div className="flex justify-between text-xs">
-                <label htmlFor="match-threshold" className="font-medium text-[#18181B]">
+              <div className="flex items-center justify-between gap-3">
+                <label htmlFor="match-threshold" className="text-label-lg text-on-surface">
                   Seuil de correspondance
                 </label>
-                <span className="font-mono text-[#52525B] tabular-nums">
+                <span className="font-mono text-label-md text-on-surface-variant tabular-nums">
                   {Math.round(preferences.matchThreshold * 100)} %
                 </span>
               </div>
@@ -727,34 +722,32 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
                 onChange={(e) =>
                   onUpdatePreferences({ matchThreshold: Number(e.target.value) })
                 }
-                className="mt-1.5 w-full accent-[#1D4ED8]"
+                className="slider mt-2"
               />
             </div>
 
-            <div className="border-t border-[#E4E4E7] pt-3 text-xs text-[#52525B]">
+            <div className="border-t border-outline-variant pt-3 text-body-sm text-on-surface-variant">
               {whisperStatus === 'ready' ? (
-                <p className="inline-flex items-center gap-1.5 text-[#047857] font-medium">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+                <p className="inline-flex items-center gap-1.5 font-medium text-success">
+                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                   <span>
                     Whisper Base prêt ({whisperBackend?.toUpperCase() ?? 'WASM'})
                   </span>
                 </p>
               ) : whisperStatus === 'loading' ? (
                 <div className="space-y-1.5">
-                  <div className="flex justify-between text-[#1D4ED8]">
+                  <div className="flex justify-between gap-2 text-primary">
                     <span>Chargement Whisper Base…</span>
                     <span className="font-mono tabular-nums">{whisperLoadProgress} %</span>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E4E4E7]">
-                    <div
-                      className="h-full bg-[#1D4ED8]"
-                      style={{ width: `${whisperLoadProgress}%` }}
-                    />
-                  </div>
+                  <LinearProgress
+                    label="Chargement du modèle Whisper Base"
+                    value={whisperLoadProgress}
+                  />
                 </div>
               ) : whisperStatus === 'transcribing' ? (
-                <p className="inline-flex items-center gap-1.5 text-[#1D4ED8]">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <p className="inline-flex items-center gap-1.5 text-primary">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                   <span>Transcription en cours…</span>
                 </p>
               ) : (
@@ -764,27 +757,23 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
                       ? 'Modèle en cache, prêt à charger.'
                       : 'Modèle non chargé (~145 Mo).'}
                   </span>
-                  <button
-                    type="button"
-                    onClick={onLoadWhisper}
-                    className="font-medium text-[#1D4ED8] hover:underline whitespace-nowrap cursor-pointer"
-                  >
+                  <Button variant="text" size="sm" onClick={onLoadWhisper} className="px-2">
                     Charger
-                  </button>
+                  </Button>
                 </div>
               )}
             </div>
           </div>
 
           {/* Liste des phrases de la leçon */}
-          <div className="rounded-lg border border-[#E4E4E7] bg-[#FFFFFF]">
-            <div className="flex items-center justify-between border-b border-[#E4E4E7] px-5 py-3.5">
-              <h2 className="text-sm font-semibold text-[#18181B]">Phrases de la leçon</h2>
-              <span className="font-mono text-xs text-[#52525B] tabular-nums">
+          <div className="overflow-hidden rounded-xl border border-outline-variant bg-surface-container-lowest">
+            <div className="flex items-center justify-between gap-3 border-b border-outline-variant px-5 py-3.5">
+              <h2 className="text-title-sm text-on-surface">Phrases de la leçon</h2>
+              <span className="font-mono text-label-md text-on-surface-variant tabular-nums">
                 {progress.practicedCount}/{progress.totalCount}
               </span>
             </div>
-            <div className="max-h-[420px] divide-y divide-[#E4E4E7] overflow-y-auto">
+            <div className="max-h-96 divide-y divide-outline-variant overflow-y-auto">
               {lesson.segments.map((seg, idx) => {
                 const isCurrent = idx === currentIndex;
                 const done = lesson.segmentStates[seg.id] === 'practiced';
@@ -792,21 +781,30 @@ export const ShadowingStudio: React.FC<ShadowingStudioProps> = ({
                   <button
                     key={seg.id}
                     type="button"
+                    aria-current={isCurrent ? 'true' : undefined}
                     onClick={() => handleJump(idx)}
-                    className={`flex w-full items-start gap-3 px-5 py-3 text-left text-xs transition-colors cursor-pointer ${
+                    className={`flex w-full cursor-pointer items-start gap-3 px-5 py-3 text-left transition-colors duration-150 ${
                       isCurrent
-                        ? 'bg-[#EFF6FF] text-[#1D4ED8]'
-                        : 'hover:bg-[#FAF9F6] text-[#18181B]'
+                        ? 'bg-secondary-container text-on-secondary-container'
+                        : 'text-on-surface hover:bg-surface-container-low'
                     }`}
                   >
-                    <span className="mt-0.5 font-mono text-[11px] tabular-nums shrink-0 opacity-75">
+                    <span className="mt-0.5 shrink-0 font-mono text-label-sm tabular-nums opacity-80">
                       {String(idx + 1).padStart(2, '0')}
                     </span>
-                    <span className="min-w-0 flex-1 line-clamp-2 font-serif text-sm leading-snug">
+                    <span className="line-clamp-2 min-w-0 flex-1 font-brand text-body-md leading-snug">
                       {seg.text}
                     </span>
                     {done && (
-                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#047857]" />
+                      <>
+                        <CheckCircle2
+                          className={`mt-0.5 h-4 w-4 shrink-0 ${
+                            isCurrent ? 'text-on-secondary-container' : 'text-success'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="sr-only">Phrase pratiquée</span>
+                      </>
                     )}
                   </button>
                 );

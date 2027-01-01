@@ -18,6 +18,9 @@ import {
   type WhisperTranscriptionResult,
 } from '../shared/shadowingTypes.ts';
 import { buildSegmentsFromWhisperOutput } from '../shared/whisperSegmentation.ts';
+import { Button } from './ui/Button.tsx';
+import { InlineMessage } from './ui/InlineMessage.tsx';
+import { LinearProgress } from './ui/LinearProgress.tsx';
 
 type ImportStage =
   | 'idle'
@@ -45,6 +48,21 @@ function deriveTitleFromFileName(name: string): string {
   const withoutExt = name.replace(/\.[^.]+$/, '');
   const cleaned = withoutExt.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
   return cleaned || 'Nouvelle leçon';
+}
+
+function getStageLabel(stage: ImportStage): string {
+  switch (stage) {
+    case 'validating':
+      return 'Validation et décodage du fichier MP3…';
+    case 'loading_model':
+      return 'Chargement du modèle local Whisper Base…';
+    case 'transcribing':
+      return 'Transcription locale en cours (traitement dans le navigateur)…';
+    case 'segmenting':
+      return 'Génération des phrases et des intervalles temporels…';
+    default:
+      return '';
+  }
 }
 
 export const ImportLessonView: React.FC<ImportLessonViewProps> = ({
@@ -202,31 +220,43 @@ export const ImportLessonView: React.FC<ImportLessonViewProps> = ({
           ? 100
           : 0;
 
+  const modelReady = whisperCached === true || whisperStatus === 'ready';
+  const cancelledNotice = errorMsg?.startsWith('Importation annulée') ?? false;
+
+  const dropzoneStateClass = isBusy
+    ? 'cursor-not-allowed border-outline-variant bg-surface-container opacity-70'
+    : isDragging
+      ? 'cursor-pointer border-primary bg-primary-container'
+      : selectedFile
+        ? 'cursor-pointer border-success/60 bg-success-container/40 hover:border-success'
+        : 'cursor-pointer border-outline bg-surface-container-low hover:border-primary hover:bg-primary-container/30';
+
   return (
-    <section className="mx-auto max-w-[820px] px-6 py-10">
-      <button
-        type="button"
+    <section className="mx-auto max-w-[820px] px-4 py-8 sm:px-6 sm:py-10">
+      <Button
+        variant="ghost"
+        size="sm"
         disabled={isBusy}
         onClick={onBack}
-        className="mb-6 inline-flex items-center gap-1.5 text-xs font-medium text-[#52525B] hover:text-[#18181B] disabled:opacity-50 transition-colors cursor-pointer"
+        className="-ml-3 mb-4 px-3"
       >
-        <ArrowLeft className="h-3.5 w-3.5" />
+        <ArrowLeft />
         <span>Retour à la bibliothèque</span>
-      </button>
+      </Button>
 
-      <div className="mb-8 border-b border-[#E4E4E7] pb-6">
-        <p className="text-xs font-medium text-[#52525B]">Étape 1 · Importation locale</p>
-        <h1 className="mt-1 font-serif text-3xl font-semibold text-[#18181B]">
+      <div className="mb-6 border-b border-outline-variant pb-6 sm:mb-8">
+        <p className="text-label-md text-primary">Étape 1 · Importation locale</p>
+        <h1 className="mt-1.5 font-brand text-headline-lg text-on-surface">
           Créer une nouvelle leçon
         </h1>
-        <p className="mt-2 text-sm leading-relaxed text-[#52525B]">
+        <p className="mt-2 max-w-2xl text-body-md text-on-surface-variant">
           Sélectionnez un fichier MP3 en français. Whisper Base le transcrit localement sur votre
           appareil avec des repères temporels, puis vous vérifiez et ajustez chaque phrase avant
           l’enregistrement.
         </p>
       </div>
 
-      <div className="space-y-6 rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] p-6 sm:p-8">
+      <div className="space-y-6 rounded-xl border border-outline-variant bg-surface-container-lowest p-5 sm:p-8">
         {/* Zone de dépôt MP3 */}
         <div
           onDragOver={(e) => {
@@ -238,21 +268,15 @@ export const ImportLessonView: React.FC<ImportLessonViewProps> = ({
           onClick={() => !isBusy && fileInputRef.current?.click()}
           role="button"
           tabIndex={isBusy ? -1 : 0}
+          aria-disabled={isBusy}
+          aria-label="Sélectionner un fichier MP3 à importer"
           onKeyDown={(e) => {
             if (!isBusy && (e.key === 'Enter' || e.key === ' ')) {
               e.preventDefault();
               fileInputRef.current?.click();
             }
           }}
-          className={`flex flex-col items-center justify-center rounded-lg border border-dashed px-6 py-10 text-center transition-colors ${
-            isBusy
-              ? 'cursor-not-allowed border-[#E4E4E7] bg-[#FAF9F6] opacity-70'
-              : isDragging
-                ? 'cursor-pointer border-[#1D4ED8] bg-[#EFF6FF]'
-                : selectedFile
-                  ? 'cursor-pointer border-[#047857]/50 bg-[#ECFDF5]/40'
-                  : 'cursor-pointer border-[#D4D4D8] bg-[#FAF9F6] hover:border-[#1D4ED8]'
-          }`}
+          className={`flex flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-10 text-center transition-colors duration-150 ${dropzoneStateClass}`}
         >
           <input
             ref={fileInputRef}
@@ -265,24 +289,26 @@ export const ImportLessonView: React.FC<ImportLessonViewProps> = ({
 
           {selectedFile ? (
             <>
-              <FileAudio className="h-8 w-8 text-[#047857]" />
-              <p className="mt-3 font-medium text-sm text-[#18181B]">{selectedFile.name}</p>
-              <p className="mt-1 font-mono text-xs text-[#52525B] tabular-nums">
+              <FileAudio className="h-9 w-9 text-success" aria-hidden="true" />
+              <p className="mt-3 text-title-md break-all text-on-surface">{selectedFile.name}</p>
+              <p className="mt-1 font-mono text-body-sm text-on-surface-variant tabular-nums">
                 {formatBytes(selectedFile.size)} · Français · MP3 conservé localement
               </p>
               {!isBusy && (
-                <span className="mt-3 text-xs font-medium text-[#1D4ED8] hover:underline">
+                <span className="mt-3 text-label-md font-semibold text-primary">
                   Changer de fichier
                 </span>
               )}
             </>
           ) : (
             <>
-              <Upload className="h-8 w-8 text-[#52525B]" />
-              <p className="mt-3 text-sm font-medium text-[#18181B]">
+              <span className="flex h-14 w-14 items-center justify-center rounded-full bg-secondary-container text-on-secondary-container">
+                <Upload className="h-6 w-6" aria-hidden="true" />
+              </span>
+              <p className="mt-3 text-title-md text-on-surface">
                 Glissez-déposez un fichier MP3 ou cliquez pour parcourir
               </p>
-              <p className="mt-1 text-xs text-[#52525B]">
+              <p className="mt-1 text-body-sm text-on-surface-variant">
                 Format MP3 uniquement · Jusqu’à 50 Mo et 30 minutes recommandées
               </p>
             </>
@@ -292,7 +318,7 @@ export const ImportLessonView: React.FC<ImportLessonViewProps> = ({
         {/* Métadonnées de la leçon */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="sm:col-span-2">
-            <label htmlFor="lesson-title" className="block text-xs font-medium text-[#18181B]">
+            <label htmlFor="lesson-title" className="block text-label-lg text-on-surface">
               Titre de la leçon
             </label>
             <input
@@ -302,28 +328,28 @@ export const ImportLessonView: React.FC<ImportLessonViewProps> = ({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Ex. : Entretien radio sur le climat"
-              className="mt-1.5 w-full rounded-lg border border-[#E4E4E7] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#18181B] placeholder:text-[#A1A1AA] focus:border-[#1D4ED8] focus:outline-none disabled:bg-[#FAF9F6]"
+              className="field mt-1.5"
             />
           </div>
           <div>
-            <span className="block text-xs font-medium text-[#18181B]">Langue</span>
-            <div className="mt-1.5 rounded-lg border border-[#E4E4E7] bg-[#FAF9F6] px-3.5 py-2.5 text-sm text-[#52525B]">
+            <span className="block text-label-lg text-on-surface">Langue</span>
+            <div className="field mt-1.5 flex items-center bg-surface-container text-on-surface-variant">
               Français (FR)
             </div>
           </div>
         </div>
 
         {/* Bandeau confidentialité & modèle */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E4E4E7] pt-4 text-xs text-[#52525B]">
+        <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-t border-outline-variant pt-4 text-label-md text-on-surface-variant">
           <span className="inline-flex items-center gap-1.5">
-            <Lock className="h-3.5 w-3.5 text-[#047857]" />
+            <Lock className="h-4 w-4 shrink-0 text-success" aria-hidden="true" />
             <span>Reconnaissance 100 % locale — aucun audio n’est envoyé à un serveur.</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
-            {whisperCached || whisperStatus === 'ready' ? (
+            {modelReady ? (
               <>
-                <CheckCircle2 className="h-3.5 w-3.5 text-[#047857]" />
-                <span className="text-[#047857]">Whisper Base prêt hors ligne</span>
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+                <span className="text-success">Whisper Base prêt hors ligne</span>
               </>
             ) : (
               <span>Whisper Base (~145 Mo au 1er lancement)</span>
@@ -333,76 +359,71 @@ export const ImportLessonView: React.FC<ImportLessonViewProps> = ({
 
         {/* Progression en direct */}
         {isBusy && (
-          <div className="space-y-3 rounded-lg border border-[#E4E4E7] bg-[#FAF9F6] p-5">
-            <div className="flex items-center justify-between text-xs font-medium text-[#18181B]">
-              <span className="inline-flex items-center gap-2">
-                <Loader2 className="h-4 w-4 animate-spin text-[#1D4ED8]" />
-                <span>
-                  {stage === 'validating' && 'Validation et décodage du fichier MP3…'}
-                  {stage === 'loading_model' && 'Chargement du modèle local Whisper Base…'}
-                  {stage === 'transcribing' && 'Transcription locale en cours (traitement dans le navigateur)…'}
-                  {stage === 'segmenting' && 'Génération des phrases et des intervalles temporels…'}
-                </span>
+          <div
+            role="status"
+            aria-live="polite"
+            className="space-y-3 rounded-lg bg-surface-container p-4 sm:p-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <span className="inline-flex items-start gap-2 text-title-sm text-on-surface">
+                <Loader2
+                  className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-primary"
+                  aria-hidden="true"
+                />
+                <span>{getStageLabel(stage)}</span>
               </span>
               {activeProgress > 0 && (
-                <span className="font-mono tabular-nums text-[#1D4ED8]">{activeProgress} %</span>
+                <span className="font-mono text-label-lg text-primary tabular-nums">
+                  {activeProgress} %
+                </span>
               )}
             </div>
 
-            <div className="h-2 w-full overflow-hidden rounded-full bg-[#E4E4E7]">
-              <div
-                className="h-full bg-[#1D4ED8] transition-all duration-200"
-                style={{
-                  width: `${stage === 'validating' ? 12 : Math.max(8, activeProgress)}%`,
-                }}
-              />
-            </div>
+            <LinearProgress
+              label="Progression de l’import local"
+              value={stage === 'validating' ? 12 : Math.max(8, activeProgress)}
+              size="md"
+            />
 
-            <div className="flex items-center justify-between text-xs text-[#52525B]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-body-sm text-on-surface-variant">
               <span>Ne fermez pas cet onglet pendant l’analyse.</span>
-              <button
-                type="button"
+              <Button
+                variant="danger-text"
+                size="sm"
                 onClick={handleCancel}
-                className="inline-flex items-center gap-1 font-medium text-[#BE123C] hover:underline cursor-pointer"
+                className="-my-1 h-8 px-2"
               >
-                <X className="h-3.5 w-3.5" />
+                <X />
                 <span>Annuler</span>
-              </button>
+              </Button>
             </div>
           </div>
         )}
 
         {/* Message d'erreur */}
         {errorMsg && !isBusy && (
-          <div
-            role="alert"
-            className="flex items-start gap-2.5 rounded-lg border border-[#BE123C]/30 bg-[#FFF1F2] p-4 text-xs leading-relaxed text-[#9F1239]"
+          <InlineMessage
+            tone={cancelledNotice ? 'warning' : 'error'}
+            icon={<AlertTriangle />}
           >
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#BE123C]" />
-            <span>{errorMsg}</span>
-          </div>
+            {errorMsg}
+          </InlineMessage>
         )}
 
         {/* Action principale */}
-        <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={onBack}
-            className="rounded-lg border border-[#E4E4E7] px-4 py-2.5 text-sm font-medium text-[#18181B] hover:bg-[#F4F4F5] disabled:opacity-50 transition-colors cursor-pointer"
-          >
+        <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
+          <Button variant="ghost" disabled={isBusy} onClick={onBack}>
             Annuler
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="filled"
             disabled={!selectedFile || isBusy}
             onClick={() => void handleStartImport()}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#1D4ED8] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:bg-[#93C5FD] transition-colors cursor-pointer"
           >
             <span>
               {errorMsg && selectedFile ? 'Réessayer la transcription' : 'Transcrire localement'}
             </span>
-          </button>
+          </Button>
         </div>
       </div>
     </section>
